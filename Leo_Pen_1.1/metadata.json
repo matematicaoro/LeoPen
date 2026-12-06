@@ -1,6 +1,0 @@
-{
-  "name": "Leo Pen",
-  "description": "Lavagna matematica interattiva su PDF con riconoscimento geometrico, formule LaTeX, archivio locale ed esportazione PDF vettoriale.",
-  "requestFramePermissions": [],
-  "majorCapabilities": []
-}
