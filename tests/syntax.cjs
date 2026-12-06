@@ -1,5 +1,30 @@
-const fs=require('node:fs'),path=require('node:path'),ts=require('typescript');
-let errors=0;
-function scan(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const f=path.join(dir,e.name);if(e.isDirectory())scan(f);else if(/\.tsx?$/.test(f)&&!f.endsWith('.d.ts'))check(f);}}
-function check(f){const r=ts.transpileModule(fs.readFileSync(f,'utf8'),{fileName:f,reportDiagnostics:true,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});for(const d of r.diagnostics||[]){errors++;console.error(f,ts.flattenDiagnosticMessageText(d.messageText,'\n'));}}
-scan('src');check('vite.config.ts');console.log('Diagnostica sintattica:',errors);process.exitCode=errors?1:0;
+const fs = require('node:fs');
+const path = require('node:path');
+const esbuild = require('esbuild');
+let errors = 0;
+function check(file) {
+  try {
+    esbuild.transformSync(fs.readFileSync(file, 'utf8'), {
+      loader: file.endsWith('.tsx') ? 'tsx' : 'ts',
+      sourcefile: file,
+      jsx: 'automatic',
+      target: 'es2022',
+      format: 'esm',
+      logLevel: 'silent'
+    });
+  } catch (error) {
+    errors++;
+    console.error(file, error.message);
+  }
+}
+function scan(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) scan(file);
+    else if (/\.tsx?$/.test(file) && !file.endsWith('.d.ts')) check(file);
+  }
+}
+scan('src');
+check('vite.config.ts');
+console.log('File con errori sintattici:', errors);
+process.exitCode = errors ? 1 : 0;
