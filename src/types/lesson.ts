@@ -100,6 +100,9 @@ export interface LessonPage {
   height: number;
   template: PageTemplate;
   pdfPageNumber?: number;
+  pdfWidth?: number;
+  pdfHeight?: number;
+  sizeReferencePdfPage?: number;
   label?: string;
   bookmarkTitle?: string;
 }

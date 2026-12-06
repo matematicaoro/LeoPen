@@ -452,8 +452,24 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
       if (copySlot !== undefined && copiedPages[copySlot]) {
         pdfDoc.addPage(copiedPages[copySlot]);
       } else {
-        const added = pdfDoc.addPage([PDF_A4_WIDTH, PDF_A4_HEIGHT]);
-        drawTemplateVectorBackground(added, lp.template, PDF_A4_WIDTH, PDF_A4_HEIGHT);
+        let w = lp.pdfWidth ?? PDF_A4_WIDTH;
+        let h = lp.pdfHeight ?? (lp.height / lp.width) * w;
+        const ref = lp.sizeReferencePdfPage;
+        if ((!lp.pdfWidth || !lp.pdfHeight) && ref && ref <= srcPdf.getPageCount()) {
+          const original = srcPdf.getPage(ref - 1);
+          const crop = original.getCropBox();
+          const media = original.getMediaBox();
+          const cw = Math.min(crop.x + crop.width, media.x + media.width) - Math.max(crop.x, media.x);
+          const ch = Math.min(crop.y + crop.height, media.y + media.height) - Math.max(crop.y, media.y);
+          const rotated = Math.abs(original.getRotation().angle % 180) === 90;
+          const userUnit = original.node.lookupMaybe(PDFName.of('UserUnit'), PDFNumber)?.asNumber() ?? 1;
+          if (cw > 0 && ch > 0) {
+            w = (rotated ? ch : cw) * userUnit;
+            h = (rotated ? cw : ch) * userUnit;
+          }
+        }
+        const added = pdfDoc.addPage([w, h]);
+        drawTemplateVectorBackground(added, lp.template, w, h);
       }
     }
   } else {

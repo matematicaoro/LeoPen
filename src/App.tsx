@@ -621,6 +621,8 @@ export default function App() {
             index: i - 1,
             width: PAGE_WIDTH,
             height: scaledH,
+            pdfWidth: vp.width,
+            pdfHeight: vp.height,
             template: 'pdf',
             pdfPageNumber: i,
             label: `Pagina ${i}`,
@@ -701,10 +703,14 @@ export default function App() {
   // Append blank/grid page to end of current document
   const handleAddPage = () => {
     if (!doc) return;
+    const reference = doc.pages[doc.pages.length - 1];
     const newPage: LessonPage = {
       index: doc.pages.length,
-      width: PAGE_WIDTH,
-      height: PAGE_HEIGHT,
+      width: reference?.width ?? PAGE_WIDTH,
+      height: reference?.height ?? PAGE_HEIGHT,
+      pdfWidth: reference?.pdfWidth,
+      pdfHeight: reference?.pdfHeight,
+      sizeReferencePdfPage: reference?.pdfPageNumber ?? reference?.sizeReferencePdfPage,
       template: addPageTemplate,
       label: `Pagina ${doc.pages.length + 1}`,
     };
@@ -727,10 +733,14 @@ export default function App() {
       const curDoc = docRef.current;
       if (!curDoc) return;
       const insertAt = Math.min(curDoc.pages.length, Math.max(0, afterIndex + 1));
+      const reference = curDoc.pages[insertAt - 1] ?? curDoc.pages[0];
       const insertedPage: LessonPage = {
         index: insertAt,
-        width: PAGE_WIDTH,
-        height: PAGE_HEIGHT,
+        width: reference?.width ?? PAGE_WIDTH,
+        height: reference?.height ?? PAGE_HEIGHT,
+        pdfWidth: reference?.pdfWidth,
+        pdfHeight: reference?.pdfHeight,
+        sizeReferencePdfPage: reference?.pdfPageNumber ?? reference?.sizeReferencePdfPage,
         template: addPageTemplate,
         label: `Foglio aggiuntivo`,
       };
