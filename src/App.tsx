@@ -1888,6 +1888,15 @@ export default function App() {
                   )}
                 </>
               )}
+                  <button
+                    type="button"
+                    onClick={() => setInsertAfterIndex(activePageIndex)}
+                    title="Scegli posizione e tipo del nuovo foglio"
+                    className="flex items-center gap-1 rounded border border-slate-200 bg-blue-50 h-7 px-2 text-[11px] font-medium text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Inserisci pagina</span>
+                  </button>
             </div>
 
             {/* Right Group: Undo/Redo, Zoom, Smart Options Popover, Panels */}
@@ -2562,15 +2571,7 @@ export default function App() {
                     <Bookmark className="h-3 w-3" fill={activePage?.bookmarkTitle ? 'currentColor' : 'none'} />
                     <span>{activePage?.bookmarkTitle ? activePage.bookmarkTitle : 'Segnalibro'}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setInsertAfterIndex(activePageIndex)}
-                    title="Scegli posizione e tipo del nuovo foglio"
-                    className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>Inserisci pagina</span>
-                  </button>
+
                 </div>
               )}
             </div>
