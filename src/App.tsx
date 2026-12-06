@@ -1,7 +1,7 @@
 import { exportProject, importProject } from './utils/projectFile';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   PenTool,
@@ -202,6 +202,9 @@ export default function App() {
   activePageIndexRef.current = activePageIndex;
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -563,15 +566,21 @@ export default function App() {
   // Open a local PDF file (from file picker or Home drag-and-drop)
   const loadPdfFile = useCallback(
     async (file: File) => {
+      setImportBusy(true);
+      setImportStatus(`Apertura: ${file.name}…`);
+      let task: ReturnType<typeof pdfjsLib.getDocument> | undefined;
+      let timer: number | undefined;
       try {
         if (/\.leopen$/i.test(file.name)) {
           const restored = await importProject(file);
           setUndoStack([]); setRedoStack([]); setSelectedAnnotationIds([]); setLastRecognizedShape(null); setActivePageIndex(0); setDoc(restored); setRecovery(null);
-          void saveToArchive(restored, true); return;
+          void saveToArchive(restored, true); setImportStatus(null); return;
         }
         const buffer = await file.arrayBuffer();
         
-        const proxy = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
+        task = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        const proxy = await Promise.race([task.promise, new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new Error('PDF.js non risponde entro 45 secondi')), 45000); })]);
+        window.clearTimeout(timer);
 
         const pages: LessonPage[] = [];
         for (let i = 1; i <= proxy.numPages; i++) {
@@ -601,7 +610,7 @@ export default function App() {
         };
 
         const pageCount = proxy.numPages;
-        await proxy.destroy();
+
         setUndoStack([]);
         setRedoStack([]);
         setSelectedAnnotationIds([]);
@@ -616,9 +625,16 @@ export default function App() {
 
         void saveToArchive(nextDoc, true);
         showToast(`PDF caricato (${pageCount} pagine).`);
-      } catch {
-        showToast('Errore durante il caricamento del file PDF.');
+      } catch (error) {
+        console.error('Leo Pen: importazione fallita', error);
+        setImportStatus(`Errore: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      } finally {
+        window.clearTimeout(timer);
+        if (task) void task.destroy().catch(console.error);
+        setImportBusy(false);
       }
+      setImportStatus(null);
     },
     [saveToArchive, computeFitZoom, showToast]
   );
@@ -1288,11 +1304,14 @@ export default function App() {
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F4F6F9] text-slate-900">
       {saveError && <div role="alert" className="bg-red-700 text-white p-2 text-sm">Salvataggio locale non riuscito. Esporta subito il progetto .leopen. <button className="underline" onClick={() => doc && void exportProject(doc).catch(() => showToast('Esportazione non riuscita'))}>Esporta progetto</button></div>}
       {!doc && recovery && <div className="bg-amber-100 p-2 text-sm">Ultimo lavoro recuperabile: {recovery.title} <button className="underline" onClick={() => {setDoc(recovery); setRecovery(null); setActivePageIndex(0);}}>Riprendi</button> <button className="underline ml-3" onClick={() => setRecovery(null)}>Ignora</button></div>}
+      {importStatus && <div role="status" className="flex items-center gap-3 bg-amber-100 px-3 py-2 text-sm text-slate-900">{importStatus}{!importBusy && <button onClick={() => setImportStatus(null)} className="underline">Chiudi</button>}</div>}
+      {!isProjectionMode && <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 bg-white px-3 py-1"><button disabled={importBusy} onClick={() => projectInputRef.current?.click()} className="rounded border px-3 py-1 text-sm">Apri progetto .leopen</button><button disabled={!doc || importBusy} onClick={() => doc && void exportProject(doc).catch(error => setImportStatus(String(error)))} className="rounded border px-3 py-1 text-sm disabled:opacity-40">Salva progetto .leopen</button></div>}
+      <input ref={projectInputRef} type="file" accept=".leopen" onChange={handlePdfFileUpload} className="hidden" />
       {/* Hidden PDF & Image File Inputs */}
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.leopen"
+        accept="application/pdf,.pdf"
         onChange={handlePdfFileUpload}
         className="hidden"
       />
@@ -2680,7 +2699,7 @@ export default function App() {
 
               <div className="grid grid-cols-2 gap-2 pt-0.5">
                 <button className="rounded border p-2 text-xs" onClick={() => void exportProject(doc).catch(() => showToast('Esportazione progetto non riuscita'))}>Esporta .leopen</button>
-                <button className="rounded border p-2 text-xs" onClick={() => fileInputRef.current?.click()}>Importa .leopen</button>
+                <button className="rounded border p-2 text-xs" onClick={() => projectInputRef.current?.click()}>Importa .leopen</button>
                 <button
                   type="button"
                   onClick={() => saveToArchive(doc, true).then(ok => { if (ok) showToast('Versione salvata nell’archivio locale.'); })}
