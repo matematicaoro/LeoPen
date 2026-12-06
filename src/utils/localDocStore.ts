@@ -28,7 +28,10 @@ const STORE_ARCHIVES = 'archives';
 const STORE_PAGES = 'active_pages';
 const STORE_PDF = 'active_pdf';
 let queue: Promise<void> = Promise.resolve();
+let archiveQueue: Promise<unknown> = Promise.resolve();
 let lastDoc: LessonDocument | null = null;
+let pendingActive: {doc: LessonDocument; resolve: (() => void)[]; reject: ((e: unknown) => void)[]} | null = null;
+let draining = false;
 const MAX_SNAPSHOTS = 15;
 
 function openVaultDb(): Promise<IDBDatabase> {
@@ -55,6 +58,23 @@ function openVaultDb(): Promise<IDBDatabase> {
 }
 
 export function saveActiveDocumentLocal(doc: LessonDocument): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (pendingActive) { pendingActive.doc = doc; pendingActive.resolve.push(resolve); pendingActive.reject.push(reject); }
+    else pendingActive = {doc, resolve:[resolve], reject:[reject]};
+    if (!draining) void drainActive();
+  });
+}
+async function drainActive() {
+  draining = true;
+  try {
+    while (pendingActive) {
+      const batch = pendingActive; pendingActive = null;
+      try { await writeActive(batch.doc); batch.resolve.forEach(fn => fn()); }
+      catch (error) { batch.reject.forEach(fn => fn(error)); }
+    }
+  } finally { draining = false; }
+}
+async function writeActive(doc: LessonDocument): Promise<void> {
   const job = queue.catch(() => {}).then(async () => {
     const db = await openVaultDb();
     try {
@@ -108,7 +128,13 @@ export async function loadActiveDocumentLocal(): Promise<LessonDocument | null> 
   } finally { db.close(); }
 }
 
-export async function saveArchiveBackupLocal(
+export function saveArchiveBackupLocal(doc: LessonDocument, createSnapshot = false): Promise<{updatedAt:number; snapshotCount:number}> {
+  const job = archiveQueue.catch(() => {}).then(() => writeArchiveBackup(doc, createSnapshot));
+  archiveQueue = job;
+  return job;
+}
+
+async function writeArchiveBackup(
   doc: LessonDocument,
   createSnapshot = false
 ): Promise<{ updatedAt: number; snapshotCount: number }> {
@@ -238,7 +264,12 @@ export async function getArchiveSnapshotLocal(
   }
 }
 
-export async function deleteArchiveBackupLocal(id: string): Promise<void> {
+export function deleteArchiveBackupLocal(id: string): Promise<void> {
+  const job = archiveQueue.catch(() => {}).then(() => deleteArchiveRecord(id));
+  archiveQueue = job;
+  return job;
+}
+async function deleteArchiveRecord(id: string): Promise<void> {
   try {
     const db = await openVaultDb();
     await new Promise<void>((resolve, reject) => {

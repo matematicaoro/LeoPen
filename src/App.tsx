@@ -334,19 +334,32 @@ export default function App() {
   }, [doc?.pdfBase64, doc?.pdfBlob, showToast]);
 
   const [saveError, setSaveError] = useState(false);
+  const [activeSaveStatus, setActiveSaveStatus] = useState<'saving' | 'saved' | 'error'>('saved');
+  const [activeSavedAt, setActiveSavedAt] = useState<number | null>(null);
+  const saveGeneration = useRef(0);
+  const [retrySave, setRetrySave] = useState(0);
   const [recovery, setRecovery] = useState<LessonDocument | null>(null);
   useEffect(() => { void loadActiveDocumentLocal().then(setRecovery).catch(() => setSaveError(true)); }, []);
   useEffect(() => {
     if (!doc) return;
     setRecovery(null);
-    void saveActiveDocumentLocal(doc).then(() => setSaveError(false)).catch(() => setSaveError(true));
-  }, [doc]);
+    const generation = ++saveGeneration.current;
+    setActiveSaveStatus('saving');
+    void saveActiveDocumentLocal(doc).then(() => {
+      if (generation !== saveGeneration.current) return;
+      setSaveError(false); setActiveSaveStatus('saved'); setActiveSavedAt(Date.now());
+    }).catch(error => {
+      console.error('Leo Pen: salvataggio sessione', error);
+      if (generation !== saveGeneration.current) return;
+      setSaveError(true); setActiveSaveStatus('error');
+    });
+  }, [doc, retrySave]);
   useEffect(() => {
-    if (!saveError) return;
+    if (!saveError && activeSaveStatus !== 'saving') return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [saveError]);
+  }, [saveError, activeSaveStatus]);
 
   // Automatic Private Local Archive (debounced 1200ms in browser IndexedDB)
   const saveToArchive = useCallback(async (targetDoc: LessonDocument, createSnapshot = false) => {
@@ -367,7 +380,7 @@ export default function App() {
     if (!doc) return;
     const timer = window.setTimeout(() => {
       void saveToArchive(doc, false);
-    }, 1200);
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [doc, saveToArchive]);
 
@@ -556,6 +569,7 @@ export default function App() {
   const handleCloseDocument = useCallback(() => {
     const current = docRef.current;
     if (current) {
+      void saveActiveDocumentLocal(current).catch(() => setSaveError(true));
       void saveArchiveBackupLocal(current, false).catch(() => showToast("Archivio locale: salvataggio non riuscito."));
     }
     if (document.fullscreenElement) {
@@ -1321,7 +1335,7 @@ export default function App() {
       {saveError && <div role="alert" className="bg-red-700 text-white p-2 text-sm">Salvataggio locale non riuscito. Esporta subito il progetto .leopen. <button className="underline" onClick={() => doc && void exportProject(doc).catch(() => showToast('Esportazione non riuscita'))}>Esporta progetto</button></div>}
       {!doc && recovery && <div className="bg-amber-100 p-2 text-sm">Ultimo lavoro recuperabile: {recovery.title} <button className="underline" onClick={() => {setDoc(recovery); setRecovery(null); setActivePageIndex(0);}}>Riprendi</button> <button className="underline ml-3" onClick={() => setRecovery(null)}>Ignora</button></div>}
       {importStatus && <div role="status" className="flex items-center gap-3 bg-amber-100 px-3 py-2 text-sm text-slate-900">{importStatus}{!importBusy && <button onClick={() => setImportStatus(null)} className="underline">Chiudi</button>}</div>}
-      {!isProjectionMode && <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 bg-white px-3 py-1"><button disabled={importBusy} onClick={() => projectInputRef.current?.click()} className="rounded border px-3 py-1 text-sm">Apri progetto .leopen</button><button disabled={!doc || importBusy} onClick={() => doc && void exportProject(doc).catch(error => setImportStatus(String(error)))} className="rounded border px-3 py-1 text-sm disabled:opacity-40">Salva progetto .leopen</button></div>}
+      {!isProjectionMode && <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 bg-white px-3 py-1"><button disabled={importBusy} onClick={() => projectInputRef.current?.click()} className="rounded border px-3 py-1 text-sm">Apri progetto .leopen</button><button disabled={!doc || importBusy} onClick={() => doc && void exportProject(doc).catch(error => setImportStatus(String(error)))} className="rounded border px-3 py-1 text-sm disabled:opacity-40">Salva progetto .leopen</button>{doc && <span role="status" className={`self-center text-xs ${activeSaveStatus === 'error' ? 'text-red-700' : 'text-slate-600'}`}>{activeSaveStatus === 'saving' ? 'Salvataggio…' : activeSaveStatus === 'error' ? 'Salvataggio non riuscito' : activeSavedAt ? `Sessione salvata · ${new Date(activeSavedAt).toLocaleTimeString('it-IT')}` : 'Sessione locale'}</span>}{doc && activeSaveStatus === 'error' && <button className="rounded border px-2 text-xs" onClick={() => setRetrySave(n => n+1)}>Riprova</button>}</div>}
       <input ref={projectInputRef} type="file" accept=".leopen" onChange={handlePdfFileUpload} className="hidden" />
       {/* Hidden PDF & Image File Inputs */}
       <input
