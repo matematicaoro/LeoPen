@@ -1,3 +1,5 @@
+import { inheritedPageSize } from './utils/pageSize';
+import leoPenBrand from './assets/leo-pen-brand.png';
 import { exportProject, importProject } from './utils/projectFile';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -57,7 +59,6 @@ import {
   base64ToUint8Array,
   createGeneratedLessonDocument,
   exportVectorPdf,
-  PAGE_HEIGHT,
   PAGE_WIDTH,
 } from './utils/pdfVector';
 import { isShapeAnnotation, uid } from './utils/geometry';
@@ -248,7 +249,7 @@ export default function App() {
   // Populate canonical URL and absolute og:url / og:image metadata for SEO & social cards
   useEffect(() => {
     const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
-    const absoluteImg = `${window.location.origin}${import.meta.env.BASE_URL}icon2-512.png`;
+    const absoluteImg = `${window.location.origin}${import.meta.env.BASE_URL}leo122-512.png`;
 
     let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonicalEl) {
@@ -703,14 +704,9 @@ export default function App() {
   // Append blank/grid page to end of current document
   const handleAddPage = () => {
     if (!doc) return;
-    const reference = doc.pages[doc.pages.length - 1];
     const newPage: LessonPage = {
       index: doc.pages.length,
-      width: reference?.width ?? PAGE_WIDTH,
-      height: reference?.height ?? PAGE_HEIGHT,
-      pdfWidth: reference?.pdfWidth,
-      pdfHeight: reference?.pdfHeight,
-      sizeReferencePdfPage: reference?.pdfPageNumber ?? reference?.sizeReferencePdfPage,
+      ...inheritedPageSize(doc.pages, doc.pages.length - 1),
       template: addPageTemplate,
       label: `Pagina ${doc.pages.length + 1}`,
     };
@@ -733,14 +729,9 @@ export default function App() {
       const curDoc = docRef.current;
       if (!curDoc) return;
       const insertAt = Math.min(curDoc.pages.length, Math.max(0, afterIndex + 1));
-      const reference = curDoc.pages[insertAt - 1] ?? curDoc.pages[0];
       const insertedPage: LessonPage = {
         index: insertAt,
-        width: reference?.width ?? PAGE_WIDTH,
-        height: reference?.height ?? PAGE_HEIGHT,
-        pdfWidth: reference?.pdfWidth,
-        pdfHeight: reference?.pdfHeight,
-        sizeReferencePdfPage: reference?.pdfPageNumber ?? reference?.sizeReferencePdfPage,
+        ...inheritedPageSize(curDoc.pages, Math.max(0, insertAt - 1)),
         template: addPageTemplate,
         label: `Foglio aggiuntivo`,
       };
@@ -1375,7 +1366,7 @@ export default function App() {
               className="flex min-w-0 flex-1 lg:flex-initial items-center gap-2 text-left hover:opacity-80 transition-opacity"
             >
               <img
-                src={`${import.meta.env.BASE_URL}assets/aistudio/leo-pen-icon.png`}
+                src={leoPenBrand}
                 alt="Leo Pen - Lavagna PDF"
                 className="h-7 w-7 shrink-0 rounded-lg object-cover shadow-sm"
               />
@@ -1386,7 +1377,7 @@ export default function App() {
           ) : (
             <div className="flex min-w-0 flex-1 lg:flex-initial items-center gap-2">
               <img
-                src={`${import.meta.env.BASE_URL}assets/aistudio/leo-pen-icon.png`}
+                src={leoPenBrand}
                 alt="Leo Pen - Lavagna PDF"
                 className="h-7 w-7 shrink-0 rounded-lg object-cover shadow-sm"
               />

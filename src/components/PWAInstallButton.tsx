@@ -1,3 +1,4 @@
+import leoPenBrand from '../assets/leo-pen-brand.png';
 import React, { useState } from 'react';
 import { Check, Copy, Download, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
@@ -96,7 +97,7 @@ export const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <img
-              src={`${import.meta.env.BASE_URL}assets/aistudio/leo-pen-icon.png`}
+              src={leoPenBrand}
               alt="Logo Leo Pen"
               className="h-9 w-9 rounded-lg object-cover shadow-sm shrink-0"
             />

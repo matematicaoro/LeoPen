@@ -1,3 +1,4 @@
+import leoPenBrand from '../assets/leo-pen-brand.png';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
@@ -122,7 +123,7 @@ export const WelcomeHomeScreen: React.FC<WelcomeHomeScreenProps> = ({
         <section className="space-y-6">
           <div className="flex items-start gap-4">
             <img
-              src={`${import.meta.env.BASE_URL}assets/aistudio/leo-pen-icon.png`}
+              src={leoPenBrand}
               alt="Logo Leo Pen"
               className="h-12 w-12 shrink-0 rounded-xl object-cover shadow-sm sm:h-14 sm:w-14"
             />
@@ -131,6 +132,7 @@ export const WelcomeHomeScreen: React.FC<WelcomeHomeScreenProps> = ({
               <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
                 Scegli un PDF dal tuo dispositivo oppure crea un nuovo quaderno vuoto.
               </p>
+              <span className="text-[10px] text-slate-500">Versione 1.2.2</span>
             </div>
           </div>
 
