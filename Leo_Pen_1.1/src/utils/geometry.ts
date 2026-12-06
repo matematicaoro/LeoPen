@@ -1,0 +1,1302 @@
+import getStroke from 'perfect-freehand';
+import type {
+  AnnotationItem,
+  CircleShapeAnnotation,
+  EllipseShapeAnnotation,
+  LineShapeAnnotation,
+  Point,
+  RectShapeAnnotation,
+  StrokeAnnotation,
+} from '../types/lesson';
+
+export function uid(prefix = 'ann'): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function dist(a: Point, b: Point): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+export function pathLength(points: Point[]): number {
+  let len = 0;
+  for (let i = 1; i < points.length; i++) {
+    len += dist(points[i - 1], points[i]);
+  }
+  return len;
+}
+
+export function getBoundingBox(points: Point[]) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+}
+
+function pointToSegmentDist(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return dist(p, a);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function resamplePoints(points: Point[], step = 4): Point[] {
+  if (points.length <= 1) return points;
+  const out: Point[] = [points[0]];
+  let accum = 0;
+  let prev = points[0];
+  for (let i = 1; i < points.length; i++) {
+    const curr = points[i];
+    let d = dist(prev, curr);
+    while (accum + d >= step && d > 0.0001) {
+      const remain = step - accum;
+      const ratio = remain / d;
+      const nx = prev.x + (curr.x - prev.x) * ratio;
+      const ny = prev.y + (curr.y - prev.y) * ratio;
+      const np: Point = { x: nx, y: ny, p: curr.p };
+      out.push(np);
+      prev = np;
+      d = dist(prev, curr);
+      accum = 0;
+    }
+    accum += d;
+    prev = curr;
+  }
+  const last = points[points.length - 1];
+  if (dist(out[out.length - 1], last) > 0.5) {
+    out.push(last);
+  }
+  return out;
+}
+
+export type RecognizedShapeResult =
+  | { kind: 'line'; x1: number; y1: number; x2: number; y2: number }
+  | { kind: 'circle'; cx: number; cy: number; r: number }
+  | { kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number; rotation: number }
+  | { kind: 'rect'; cx: number; cy: number; w: number; h: number; rotation: number };
+
+export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResult | null {
+  if (rawPoints.length < 4) return null;
+  const totalLen = pathLength(rawPoints);
+  if (totalLen < 22) return null;
+
+  const first = rawPoints[0];
+  const last = rawPoints[rawPoints.length - 1];
+  const endToEnd = dist(first, last);
+  const bbox = getBoundingBox(rawPoints);
+  const bboxDiag = Math.hypot(bbox.width, bbox.height);
+
+  // 1. Line detection
+  if (endToEnd > 18 && endToEnd / totalLen > 0.88) {
+    let maxDev = 0;
+    for (const p of rawPoints) {
+      const d = pointToSegmentDist(p, first, last);
+      if (d > maxDev) maxDev = d;
+    }
+    if (maxDev <= Math.max(8, totalLen * 0.055)) {
+      let x1 = first.x;
+      let y1 = first.y;
+      let x2 = last.x;
+      let y2 = last.y;
+
+      // Gentle snap to horizontal / vertical within 3.5 degrees
+      const angleRad = Math.atan2(y2 - y1, x2 - x1);
+      const angleDeg = (angleRad * 180) / Math.PI;
+      const absDeg = Math.abs(angleDeg);
+      if (absDeg < 3.5 || Math.abs(absDeg - 180) < 3.5) {
+        const avgY = (y1 + y2) / 2;
+        y1 = avgY;
+        y2 = avgY;
+      } else if (Math.abs(absDeg - 90) < 3.5) {
+        const avgX = (x1 + x2) / 2;
+        x1 = avgX;
+        x2 = avgX;
+      }
+
+      return { kind: 'line', x1, y1, x2, y2 };
+    }
+  }
+
+  // 2. Closed curve check (circle or ellipse)
+  const samples = resamplePoints(rawPoints, 4);
+  if (samples.length < 10 || bboxDiag < 26) return null;
+
+  // Arc-length weighted centroid (resampling gives uniform spacing)
+  let cx = 0;
+  let cy = 0;
+  for (const p of samples) {
+    cx += p.x;
+    cy += p.y;
+  }
+  cx /= samples.length;
+  cy /= samples.length;
+
+  // Check angular sweep around centroid
+  let totalAngle = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const a1 = Math.atan2(samples[i - 1].y - cy, samples[i - 1].x - cx);
+    const a2 = Math.atan2(samples[i].y - cy, samples[i].x - cx);
+    let da = a2 - a1;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    totalAngle += da;
+  }
+
+  const isNearClosed = endToEnd <= Math.max(46, bboxDiag * 0.42);
+  const hasFullSweep = Math.abs(totalAngle) >= Math.PI * 1.62;
+  if (!isNearClosed && !hasFullSweep) return null;
+
+  // 2x2 Covariance PCA to extract orientation and principal radii
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of samples) {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+  sxx /= samples.length;
+  syy /= samples.length;
+  sxy /= samples.length;
+
+  const trace = sxx + syy;
+  const detTerm = Math.sqrt(Math.max(0, (sxx - syy) * (sxx - syy) + 4 * sxy * sxy));
+  const lambda1 = (trace + detTerm) / 2;
+  const lambda2 = (trace - detTerm) / 2;
+
+  if (lambda2 <= 8) return null;
+
+  // For a uniform ellipse boundary, E[u^2] ~ rx^2 / 2, E[v^2] ~ ry^2 / 2
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const cosT = Math.cos(-theta);
+  const sinT = Math.sin(-theta);
+
+  const minU = Math.min(...samples.map((p) => (p.x - cx) * cosT - (p.y - cy) * sinT));
+  const maxU = Math.max(...samples.map((p) => (p.x - cx) * cosT - (p.y - cy) * sinT));
+  const minV = Math.min(...samples.map((p) => (p.x - cx) * sinT + (p.y - cy) * cosT));
+  const maxV = Math.max(...samples.map((p) => (p.x - cx) * sinT + (p.y - cy) * cosT));
+  const halfW = (maxU - minU) / 2;
+  const halfH = (maxV - minV) / 2;
+  if (halfW < 10 || halfH < 10) return null;
+
+  let sumU2 = 0;
+  let sumV2 = 0;
+  for (const p of samples) {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const u = dx * cosT - dy * sinT;
+    const v = dx * sinT + dy * cosT;
+    sumU2 += u * u;
+    sumV2 += v * v;
+  }
+  const rmsRx = Math.sqrt((2 * sumU2) / samples.length);
+  const rmsRy = Math.sqrt((2 * sumV2) / samples.length);
+
+  // Blend RMS and oriented half-extents
+  const rx = rmsRx * 0.78 + halfW * 0.22;
+  const ry = rmsRy * 0.78 + halfH * 0.22;
+  if (rx < 10 || ry < 10) return null;
+
+  // Check Shoelace polygon enclosed area once for both rectangle and ellipse classification
+  let signedArea2 = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const a = samples[i];
+    const b = samples[(i + 1) % samples.length];
+    signedArea2 += a.x * b.y - b.x * a.y;
+  }
+  const polyArea = Math.abs(signedArea2) / 2;
+
+  // 2a. Rectangle / Square detection across orientations in [-45°, +45°] + PCA theta
+  const evalRectFit = (ang: number) => {
+    const c = Math.cos(-ang);
+    const s = Math.sin(-ang);
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const us: number[] = [];
+    const vs: number[] = [];
+    for (const p of samples) {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const u = dx * c - dy * s;
+      const v = dx * s + dy * c;
+      us.push(u);
+      vs.push(v);
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const w = maxU - minU;
+    const h = maxV - minV;
+    if (w < 20 || h < 20) return null;
+    const halfW = w / 2;
+    const halfH = h / 2;
+    const uCenter = (minU + maxU) / 2;
+    const vCenter = (minV + maxV) / 2;
+    const areaRatio = polyArea / (w * h);
+
+    const boxErrs: number[] = [];
+    const cornerHit = [false, false, false, false];
+    let sideL = 0;
+    let sideR = 0;
+    let sideT = 0;
+    let sideB = 0;
+
+    for (let i = 0; i < us.length; i++) {
+      const uNorm = (us[i] - uCenter) / halfW;
+      const vNorm = (vs[i] - vCenter) / halfH;
+      const cheb = Math.max(Math.abs(uNorm), Math.abs(vNorm));
+      boxErrs.push(Math.abs(cheb - 1));
+      if (uNorm * uNorm + vNorm * vNorm > 1.3 && Math.abs(uNorm) > 0.7 && Math.abs(vNorm) > 0.7) {
+        const qIdx = (uNorm >= 0 ? 0 : 1) + (vNorm >= 0 ? 0 : 2);
+        cornerHit[qIdx] = true;
+      }
+      if (uNorm < -0.8) sideL++;
+      if (uNorm > 0.8) sideR++;
+      if (vNorm < -0.8) sideT++;
+      if (vNorm > 0.8) sideB++;
+    }
+
+    boxErrs.sort((a, b) => a - b);
+    const meanBoxErr = boxErrs.reduce((acc, v) => acc + v, 0) / boxErrs.length;
+    const p90BoxErr = boxErrs[Math.min(boxErrs.length - 1, Math.floor(boxErrs.length * 0.9))];
+    const cornerQuadrants = cornerHit.filter(Boolean).length;
+    const allSidesPresent = sideL >= 2 && sideR >= 2 && sideT >= 2 && sideB >= 2;
+    return {
+      ang,
+      w,
+      h,
+      uCenter,
+      vCenter,
+      areaRatio,
+      meanBoxErr,
+      p90BoxErr,
+      cornerQuadrants,
+      allSidesPresent,
+    };
+  };
+
+  const candidateAngles: number[] = [0];
+  for (let deg = -40; deg <= 45; deg += 5) {
+    if (deg !== 0) candidateAngles.push((deg * Math.PI) / 180);
+  }
+  let bestRect = evalRectFit(0);
+  for (const ang of candidateAngles) {
+    const res = evalRectFit(ang);
+    if (!res) continue;
+    if (!bestRect || res.meanBoxErr < bestRect.meanBoxErr - (ang === 0 ? -0.008 : 0.006)) {
+      bestRect = res;
+    }
+  }
+
+  if (bestRect) {
+    const rectPerim = 2 * (bestRect.w + bestRect.h);
+    const isRectArea = bestRect.areaRatio >= 0.845 && bestRect.areaRatio <= 1.05;
+    const isRectBoundary = bestRect.meanBoxErr <= 0.105 && bestRect.p90BoxErr <= 0.21;
+    const isRectCorners =
+      bestRect.cornerQuadrants >= 3 ||
+      (bestRect.cornerQuadrants >= 2 && bestRect.areaRatio >= 0.87 && bestRect.meanBoxErr <= 0.085);
+    const isRectPerim = totalLen >= rectPerim * 0.78 && totalLen <= rectPerim * 1.34;
+
+    if (bestRect.allSidesPresent && isRectArea && isRectBoundary && isRectCorners && isRectPerim) {
+      let rectRot = bestRect.ang;
+      const deg = (rectRot * 180) / Math.PI;
+      if (Math.abs(deg) < 7) rectRot = 0;
+
+      // Re-evaluate extents cleanly at snapped angle if snapped to 0
+      const snappedEval = rectRot !== bestRect.ang ? evalRectFit(rectRot) ?? bestRect : bestRect;
+      const cosA = Math.cos(rectRot);
+      const sinA = Math.sin(rectRot);
+      const rectCx = cx + snappedEval.uCenter * cosA - snappedEval.vCenter * sinA;
+      const rectCy = cy + snappedEval.uCenter * sinA + snappedEval.vCenter * cosA;
+      return {
+        kind: 'rect',
+        cx: rectCx,
+        cy: rectCy,
+        w: snappedEval.w,
+        h: snappedEval.h,
+        rotation: rectRot,
+      };
+    }
+  }
+
+  // 2b. Circle / Ellipse validation
+  const orientedBoxArea = (maxU - minU) * (maxV - minV);
+  const areaRatio = orientedBoxArea > 0 ? polyArea / orientedBoxArea : 0;
+  if (areaRatio > 0.855 || areaRatio < 0.66) {
+    return null;
+  }
+
+  // Reject rectangles / rounded boxes via corner occupancy in normalized PCA box coordinates:
+  // On an ellipse, u_norm^2 + v_norm^2 ~ 1.0. At rectangle corners, u_norm^2 + v_norm^2 ~ 2.0.
+  const uCenter = (minU + maxU) / 2;
+  const vCenter = (minV + maxV) / 2;
+  const cornerHit = [false, false, false, false];
+  const radialErrors: number[] = [];
+
+  for (const p of samples) {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const u = dx * cosT - dy * sinT;
+    const v = dx * sinT + dy * cosT;
+
+    const uNorm = (u - uCenter) / halfW;
+    const vNorm = (v - vCenter) / halfH;
+    if (uNorm * uNorm + vNorm * vNorm > 1.32 && Math.abs(uNorm) > 0.72 && Math.abs(vNorm) > 0.72) {
+      const qIdx = (uNorm >= 0 ? 0 : 1) + (vNorm >= 0 ? 0 : 2);
+      cornerHit[qIdx] = true;
+    }
+
+    const normR = Math.sqrt((u / rx) * (u / rx) + (v / ry) * (v / ry));
+    radialErrors.push(Math.abs(normR - 1));
+  }
+
+  const cornerQuadrants = cornerHit.filter(Boolean).length;
+  if (cornerQuadrants >= 2) {
+    return null;
+  }
+
+  radialErrors.sort((a, b) => a - b);
+  const meanRadialErr = radialErrors.reduce((acc, v) => acc + v, 0) / radialErrors.length;
+  const p90RadialErr = radialErrors[Math.min(radialErrors.length - 1, Math.floor(radialErrors.length * 0.9))];
+  const maxRadialErr = radialErrors[radialErrors.length - 1];
+
+  // Tighter validation against smooth ellipse boundary
+  if (meanRadialErr > 0.105 || p90RadialErr > 0.185 || maxRadialErr > 0.27) {
+    return null;
+  }
+
+  // Check perimeter consistency (ellipse Ramanujan approx)
+  const h = Math.pow(rx - ry, 2) / Math.pow(rx + ry, 2);
+  const approxPerim = Math.PI * (rx + ry) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)));
+  if (totalLen < approxPerim * 0.75 || totalLen > approxPerim * 1.38) {
+    return null;
+  }
+
+  const aspect = Math.max(rx, ry) / Math.min(rx, ry);
+  if (aspect < 1.2) {
+    return {
+      kind: 'circle',
+      cx,
+      cy,
+      r: (rx + ry) / 2,
+    };
+  }
+
+  // Snap near-axis-aligned ellipses within 7 degrees
+  let snappedTheta = theta;
+  const deg = (theta * 180) / Math.PI;
+  if (Math.abs(deg) < 7) snappedTheta = 0;
+  else if (Math.abs(Math.abs(deg) - 90) < 7) snappedTheta = deg > 0 ? Math.PI / 2 : -Math.PI / 2;
+
+  return {
+    kind: 'ellipse',
+    cx,
+    cy,
+    rx,
+    ry,
+    rotation: snappedTheta,
+  };
+}
+
+export function detectScribbleGesture(rawPoints: Point[]): boolean {
+  if (rawPoints.length < 12) return false;
+  const bbox = getBoundingBox(rawPoints);
+  const diag = Math.hypot(bbox.width, bbox.height);
+  if (diag < 18 || diag > 340) return false;
+
+  const len = pathLength(rawPoints);
+  if (len < diag * 2.15) return false;
+
+  const sampled = resamplePoints(rawPoints, 7);
+  if (sampled.length < 8) return false;
+
+  let reversals = 0;
+  let prevVx = sampled[1].x - sampled[0].x;
+  let prevVy = sampled[1].y - sampled[0].y;
+
+  for (let i = 2; i < sampled.length; i++) {
+    const vx = sampled[i].x - sampled[i - 1].x;
+    const vy = sampled[i].y - sampled[i - 1].y;
+    const m1 = Math.hypot(prevVx, prevVy);
+    const m2 = Math.hypot(vx, vy);
+    if (m1 > 0.5 && m2 > 0.5) {
+      const cos = (prevVx * vx + prevVy * vy) / (m1 * m2);
+      if (cos < -0.35) {
+        reversals += 1;
+      }
+    }
+    prevVx = vx;
+    prevVy = vy;
+  }
+
+  return reversals >= 4;
+}
+
+export function doesAnnotationIntersectPolyline(
+  ann: AnnotationItem,
+  poly: Point[],
+  padding = 8
+): boolean {
+  if (poly.length === 0) return false;
+  const polyBox = getBoundingBox(poly);
+
+  const checkPt = (px: number, py: number, extraPad: number) => {
+    const p: Point = { x: px, y: py };
+    if (poly.length === 1) {
+      return dist(p, poly[0]) <= extraPad;
+    }
+    for (let i = 1; i < poly.length; i++) {
+      if (pointToSegmentDist(p, poly[i - 1], poly[i]) <= extraPad) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (ann.kind === 'stroke') {
+    const strokeBox = getBoundingBox(ann.points);
+    const tol = padding + ann.width / 2;
+    if (
+      strokeBox.maxX + tol < polyBox.minX ||
+      strokeBox.minX - tol > polyBox.maxX ||
+      strokeBox.maxY + tol < polyBox.minY ||
+      strokeBox.minY - tol > polyBox.maxY
+    ) {
+      return false;
+    }
+    for (const pt of ann.points) {
+      if (checkPt(pt.x, pt.y, tol)) return true;
+    }
+    return false;
+  }
+
+  if (ann.kind === 'line') {
+    const steps = Math.max(8, Math.ceil(Math.hypot(ann.x2 - ann.x1, ann.y2 - ann.y1) / 8));
+    const tol = padding + ann.width / 2;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = ann.x1 + (ann.x2 - ann.x1) * t;
+      const y = ann.y1 + (ann.y2 - ann.y1) * t;
+      if (checkPt(x, y, tol)) return true;
+    }
+    return false;
+  }
+
+  if (ann.kind === 'circle') {
+    const tol = padding + ann.width / 2;
+    const steps = 36;
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      if (checkPt(ann.cx + ann.r * Math.cos(a), ann.cy + ann.r * Math.sin(a), tol)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (ann.kind === 'rect') {
+    const tol = padding + ann.width / 2;
+    const corners = getRectCorners(ann);
+    for (let s = 0; s < 4; s++) {
+      const a = corners[s];
+      const b = corners[(s + 1) % 4];
+      const steps = Math.max(6, Math.ceil(dist(a, b) / 8));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        if (checkPt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, tol)) return true;
+      }
+    }
+    return false;
+  }
+
+  if (ann.kind === 'latex') {
+    for (const pt of [
+      { x: ann.x, y: ann.y },
+      { x: ann.x + ann.boxW, y: ann.y },
+      { x: ann.x + ann.boxW, y: ann.y + ann.boxH },
+      { x: ann.x, y: ann.y + ann.boxH },
+      { x: ann.x + ann.boxW / 2, y: ann.y + ann.boxH / 2 },
+    ]) {
+      if (checkPt(pt.x, pt.y, padding)) return true;
+    }
+    return false;
+  }
+
+  if (ann.kind === 'image') {
+    for (const pt of [
+      { x: ann.x, y: ann.y },
+      { x: ann.x + ann.w, y: ann.y },
+      { x: ann.x + ann.w, y: ann.y + ann.h },
+      { x: ann.x, y: ann.y + ann.h },
+      { x: ann.x + ann.w / 2, y: ann.y + ann.h / 2 },
+    ]) {
+      if (checkPt(pt.x, pt.y, padding)) return true;
+    }
+    return false;
+  }
+
+  // Ellipse
+  const tol = padding + ann.width / 2;
+  const steps = 40;
+  const cosR = Math.cos(ann.rotation);
+  const sinR = Math.sin(ann.rotation);
+  for (let i = 0; i < steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const lx = ann.rx * Math.cos(a);
+    const ly = ann.ry * Math.sin(a);
+    const gx = ann.cx + lx * cosR - ly * sinR;
+    const gy = ann.cy + lx * sinR + ly * cosR;
+    if (checkPt(gx, gy, tol)) return true;
+  }
+  return false;
+}
+
+export function erasePartialStroke(
+  stroke: StrokeAnnotation,
+  eraserPoints: Point[],
+  eraserRadius: number
+): { modified: boolean; pieces: StrokeAnnotation[] } {
+  if (eraserPoints.length === 0 || stroke.points.length === 0) {
+    return { modified: false, pieces: [stroke] };
+  }
+
+  const effectiveRadius = eraserRadius + (stroke.isHighlighter ? stroke.width * 0.35 : stroke.width * 0.25);
+  const eBox = getBoundingBox(eraserPoints);
+  const sBox = getBoundingBox(stroke.points);
+
+  if (
+    sBox.maxX + effectiveRadius < eBox.minX ||
+    sBox.minX - effectiveRadius > eBox.maxX ||
+    sBox.maxY + effectiveRadius < eBox.minY ||
+    sBox.minY - effectiveRadius > eBox.maxY
+  ) {
+    return { modified: false, pieces: [stroke] };
+  }
+
+  const dense = resamplePoints(stroke.points, 3);
+  const isPointErased = (pt: Point) => {
+    if (eraserPoints.length === 1) {
+      return dist(pt, eraserPoints[0]) <= effectiveRadius;
+    }
+    for (let i = 1; i < eraserPoints.length; i++) {
+      if (pointToSegmentDist(pt, eraserPoints[i - 1], eraserPoints[i]) <= effectiveRadius) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let anyErased = false;
+  const groups: Point[][] = [];
+  let current: Point[] = [];
+
+  for (const pt of dense) {
+    if (isPointErased(pt)) {
+      anyErased = true;
+      if (current.length >= 2) {
+        groups.push(current);
+      }
+      current = [];
+    } else {
+      current.push(pt);
+    }
+  }
+  if (current.length >= 2) {
+    groups.push(current);
+  }
+
+  if (!anyErased) {
+    return { modified: false, pieces: [stroke] };
+  }
+
+  const pieces: StrokeAnnotation[] = groups.map((pts, index) => ({
+    ...stroke,
+    id: index === 0 && groups.length === 1 ? stroke.id : uid('stroke'),
+    points: pts,
+  }));
+
+  return { modified: true, pieces };
+}
+
+export function erasePartialAnnotation(
+  ann: AnnotationItem,
+  eraserPoints: Point[],
+  eraserRadius: number
+): { modified: boolean; replacements: AnnotationItem[] } {
+  if (eraserPoints.length === 0) {
+    return { modified: false, replacements: [ann] };
+  }
+
+  if (ann.kind === 'stroke') {
+    const res = erasePartialStroke(ann, eraserPoints, eraserRadius);
+    return { modified: res.modified, replacements: res.pieces };
+  }
+
+  if (ann.kind === 'latex' || ann.kind === 'image') {
+    return { modified: false, replacements: [ann] };
+  }
+
+  const effectiveRadius = eraserRadius + ann.width * 0.35;
+  const isPointErased = (pt: Point) => {
+    if (eraserPoints.length === 1) {
+      return dist(pt, eraserPoints[0]) <= effectiveRadius;
+    }
+    for (let i = 1; i < eraserPoints.length; i++) {
+      if (pointToSegmentDist(pt, eraserPoints[i - 1], eraserPoints[i]) <= effectiveRadius) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (ann.kind === 'line') {
+    const totalLen = Math.hypot(ann.x2 - ann.x1, ann.y2 - ann.y1);
+    const steps = Math.max(8, Math.ceil(totalLen / 3));
+    let anyErased = false;
+    const segments: Point[][] = [];
+    let curr: Point[] = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const pt: Point = {
+        x: ann.x1 + (ann.x2 - ann.x1) * t,
+        y: ann.y1 + (ann.y2 - ann.y1) * t,
+      };
+      if (isPointErased(pt)) {
+        anyErased = true;
+        if (curr.length >= 2) segments.push(curr);
+        curr = [];
+      } else {
+        curr.push(pt);
+      }
+    }
+    if (curr.length >= 2) segments.push(curr);
+
+    if (!anyErased) return { modified: false, replacements: [ann] };
+
+    const replacements: LineShapeAnnotation[] = segments
+      .filter((seg) => dist(seg[0], seg[seg.length - 1]) >= 6)
+      .map((seg, idx) => ({
+        ...ann,
+        id: idx === 0 && segments.length === 1 ? ann.id : uid('shape'),
+        x1: seg[0].x,
+        y1: seg[0].y,
+        x2: seg[seg.length - 1].x,
+        y2: seg[seg.length - 1].y,
+        originalPoints: undefined,
+      }));
+
+    return { modified: true, replacements };
+  }
+
+  // Circle, Ellipse, or Rect: sample perimeter and preserve untouched arc/edge segments if partially scribbled
+  const perimeterPts: Point[] = [];
+  if (ann.kind === 'circle') {
+    const steps = Math.max(36, Math.ceil((2 * Math.PI * ann.r) / 4));
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      perimeterPts.push({ x: ann.cx + ann.r * Math.cos(a), y: ann.cy + ann.r * Math.sin(a) });
+    }
+  } else if (ann.kind === 'rect') {
+    const corners = getRectCorners(ann);
+    for (let s = 0; s < 4; s++) {
+      const a = corners[s];
+      const b = corners[(s + 1) % 4];
+      const segLen = dist(a, b);
+      const steps = Math.max(6, Math.ceil(segLen / 4));
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        perimeterPts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+  } else {
+    const approxPerim = Math.PI * (ann.rx + ann.ry);
+    const steps = Math.max(40, Math.ceil(approxPerim / 4));
+    const cosR = Math.cos(ann.rotation);
+    const sinR = Math.sin(ann.rotation);
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const lx = ann.rx * Math.cos(a);
+      const ly = ann.ry * Math.sin(a);
+      perimeterPts.push({
+        x: ann.cx + lx * cosR - ly * sinR,
+        y: ann.cy + lx * sinR + ly * cosR,
+      });
+    }
+  }
+
+  const keptFlags = perimeterPts.map((pt) => !isPointErased(pt));
+  const erasedCount = keptFlags.filter((k) => !k).length;
+  if (erasedCount === 0) {
+    return { modified: false, replacements: [ann] };
+  }
+  // If almost the entire shape was scribbled over, remove cleanly
+  if (erasedCount >= perimeterPts.length * 0.85) {
+    return { modified: true, replacements: [] };
+  }
+
+  // Group contiguous kept perimeter arcs (handling wrap-around across index 0)
+  const firstErasedIdx = keptFlags.findIndex((k) => !k);
+  const rotatedPts = [
+    ...perimeterPts.slice(firstErasedIdx),
+    ...perimeterPts.slice(0, firstErasedIdx),
+  ];
+  const rotatedKept = [
+    ...keptFlags.slice(firstErasedIdx),
+    ...keptFlags.slice(0, firstErasedIdx),
+  ];
+
+  const arcGroups: Point[][] = [];
+  let currentArc: Point[] = [];
+  for (let i = 0; i < rotatedPts.length; i++) {
+    if (rotatedKept[i]) {
+      currentArc.push(rotatedPts[i]);
+    } else {
+      if (currentArc.length >= 3) arcGroups.push(currentArc);
+      currentArc = [];
+    }
+  }
+  if (currentArc.length >= 3) arcGroups.push(currentArc);
+
+  const replacements: StrokeAnnotation[] = arcGroups.map((pts) => ({
+    id: uid('stroke'),
+    kind: 'stroke',
+    pageIndex: ann.pageIndex,
+    points: pts,
+    color: ann.color,
+    width: ann.width,
+    isHighlighter: false,
+    createdAt: ann.createdAt,
+  }));
+
+  return { modified: true, replacements };
+}
+
+
+export function hitTestAnnotation(ann: AnnotationItem, x: number, y: number, tolerance = 12): boolean {
+  const pt: Point = { x, y };
+  if (ann.kind === 'line') {
+    return pointToSegmentDist(pt, { x: ann.x1, y: ann.y1 }, { x: ann.x2, y: ann.y2 }) <= tolerance + ann.width / 2;
+  }
+  if (ann.kind === 'circle') {
+    const dCenter = Math.hypot(x - ann.cx, y - ann.cy);
+    return dCenter <= ann.r + tolerance + ann.width / 2;
+  }
+  if (ann.kind === 'ellipse') {
+    const dx = x - ann.cx;
+    const dy = y - ann.cy;
+    const cosR = Math.cos(-ann.rotation);
+    const sinR = Math.sin(-ann.rotation);
+    const lx = dx * cosR - dy * sinR;
+    const ly = dx * sinR + dy * cosR;
+    const norm = Math.sqrt((lx / Math.max(1, ann.rx)) ** 2 + (ly / Math.max(1, ann.ry)) ** 2);
+    const avgR = Math.max(1, (ann.rx + ann.ry) / 2);
+    return norm <= 1 + (tolerance + ann.width / 2) / avgR;
+  }
+  if (ann.kind === 'rect') {
+    const dx = x - ann.cx;
+    const dy = y - ann.cy;
+    const cosR = Math.cos(-ann.rotation);
+    const sinR = Math.sin(-ann.rotation);
+    const lx = Math.abs(dx * cosR - dy * sinR);
+    const ly = Math.abs(dx * sinR + dy * cosR);
+    const pad = tolerance + ann.width / 2;
+    return lx <= ann.w / 2 + pad && ly <= ann.h / 2 + pad;
+  }
+  if (ann.kind === 'latex') {
+    const pad = tolerance;
+    return (
+      x >= ann.x - pad &&
+      x <= ann.x + ann.boxW + pad &&
+      y >= ann.y - pad &&
+      y <= ann.y + ann.boxH + pad
+    );
+  }
+  if (ann.kind === 'image') {
+    const pad = tolerance;
+    return (
+      x >= ann.x - pad &&
+      x <= ann.x + ann.w + pad &&
+      y >= ann.y - pad &&
+      y <= ann.y + ann.h + pad
+    );
+  }
+  // Stroke (also check inside closed stroke bbox if stroke is nearly closed)
+  for (let i = 0; i < ann.points.length; i++) {
+    if (i === 0) {
+      if (dist(pt, ann.points[0]) <= tolerance + ann.width / 2) return true;
+    } else {
+      if (pointToSegmentDist(pt, ann.points[i - 1], ann.points[i]) <= tolerance + ann.width / 2) {
+        return true;
+      }
+    }
+  }
+  if (ann.points.length >= 6 && dist(ann.points[0], ann.points[ann.points.length - 1]) < 60) {
+    if (isPointInPolygon(pt, ann.points)) return true;
+  }
+  return false;
+}
+
+export function isPointInPolygon(pt: Point, polygon: Point[]): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function getAnnotationSamplePoints(ann: AnnotationItem): Point[] {
+  if (ann.kind === 'line') {
+    const pts: Point[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      pts.push({ x: ann.x1 + (ann.x2 - ann.x1) * t, y: ann.y1 + (ann.y2 - ann.y1) * t });
+    }
+    return pts;
+  }
+  if (ann.kind === 'circle') {
+    const pts: Point[] = [{ x: ann.cx, y: ann.cy }];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      pts.push({ x: ann.cx + ann.r * Math.cos(a), y: ann.cy + ann.r * Math.sin(a) });
+    }
+    return pts;
+  }
+  if (ann.kind === 'ellipse') {
+    const pts: Point[] = [{ x: ann.cx, y: ann.cy }];
+    const cosR = Math.cos(ann.rotation);
+    const sinR = Math.sin(ann.rotation);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const lx = ann.rx * Math.cos(a);
+      const ly = ann.ry * Math.sin(a);
+      pts.push({ x: ann.cx + lx * cosR - ly * sinR, y: ann.cy + lx * sinR + ly * cosR });
+    }
+    return pts;
+  }
+  if (ann.kind === 'rect') {
+    const pts: Point[] = [{ x: ann.cx, y: ann.cy }];
+    const corners = getRectCorners(ann);
+    for (let s = 0; s < 4; s++) {
+      const a = corners[s];
+      const b = corners[(s + 1) % 4];
+      for (let i = 0; i < 5; i++) {
+        const t = i / 5;
+        pts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+    return pts;
+  }
+  if (ann.kind === 'latex') {
+    return [
+      { x: ann.x, y: ann.y },
+      { x: ann.x + ann.boxW, y: ann.y },
+      { x: ann.x + ann.boxW, y: ann.y + ann.boxH },
+      { x: ann.x, y: ann.y + ann.boxH },
+      { x: ann.x + ann.boxW / 2, y: ann.y + ann.boxH / 2 },
+    ];
+  }
+  if (ann.kind === 'image') {
+    return [
+      { x: ann.x, y: ann.y },
+      { x: ann.x + ann.w, y: ann.y },
+      { x: ann.x + ann.w, y: ann.y + ann.h },
+      { x: ann.x, y: ann.y + ann.h },
+      { x: ann.x + ann.w / 2, y: ann.y + ann.h / 2 },
+    ];
+  }
+  return ann.points;
+}
+
+export function isAnnotationSelectedByLasso(ann: AnnotationItem, lassoPts: Point[]): boolean {
+  if (lassoPts.length < 3) return false;
+  const lassoBox = getBoundingBox(lassoPts);
+  const annBox = getAnnotationBounds(ann);
+  if (
+    annBox.maxX < lassoBox.minX ||
+    annBox.minX > lassoBox.maxX ||
+    annBox.maxY < lassoBox.minY ||
+    annBox.minY > lassoBox.maxY
+  ) {
+    return false;
+  }
+  const samples = getAnnotationSamplePoints(ann);
+  if (samples.length === 0) return false;
+  let insideCount = 0;
+  for (const pt of samples) {
+    if (isPointInPolygon(pt, lassoPts)) {
+      insideCount++;
+    }
+  }
+  if (insideCount === 0) {
+    return false;
+  }
+  if (ann.kind === 'stroke') {
+    return insideCount >= Math.max(1, Math.ceil(samples.length * 0.3));
+  }
+  return insideCount >= Math.max(1, Math.ceil(samples.length * 0.45));
+}
+
+export function getAnnotationBounds(ann: AnnotationItem) {
+  if (ann.kind === 'line') {
+    const minX = Math.min(ann.x1, ann.x2);
+    const maxX = Math.max(ann.x1, ann.x2);
+    const minY = Math.min(ann.y1, ann.y2);
+    const maxY = Math.max(ann.y1, ann.y2);
+    return { minX, minY, maxX, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+  }
+  if (ann.kind === 'circle') {
+    return {
+      minX: ann.cx - ann.r,
+      minY: ann.cy - ann.r,
+      maxX: ann.cx + ann.r,
+      maxY: ann.cy + ann.r,
+      cx: ann.cx,
+      cy: ann.cy,
+    };
+  }
+  if (ann.kind === 'ellipse') {
+    const cosR = Math.cos(ann.rotation);
+    const sinR = Math.sin(ann.rotation);
+    const ux = Math.hypot(ann.rx * cosR, ann.ry * sinR);
+    const uy = Math.hypot(ann.rx * sinR, ann.ry * cosR);
+    return {
+      minX: ann.cx - ux,
+      minY: ann.cy - uy,
+      maxX: ann.cx + ux,
+      maxY: ann.cy + uy,
+      cx: ann.cx,
+      cy: ann.cy,
+    };
+  }
+  if (ann.kind === 'rect') {
+    const cosR = Math.cos(ann.rotation);
+    const sinR = Math.sin(ann.rotation);
+    const hw = ann.w / 2;
+    const hh = ann.h / 2;
+    const ux = Math.abs(hw * cosR) + Math.abs(hh * sinR);
+    const uy = Math.abs(hw * sinR) + Math.abs(hh * cosR);
+    return {
+      minX: ann.cx - ux,
+      minY: ann.cy - uy,
+      maxX: ann.cx + ux,
+      maxY: ann.cy + uy,
+      cx: ann.cx,
+      cy: ann.cy,
+    };
+  }
+  if (ann.kind === 'latex') {
+    return {
+      minX: ann.x,
+      minY: ann.y,
+      maxX: ann.x + ann.boxW,
+      maxY: ann.y + ann.boxH,
+      cx: ann.x + ann.boxW / 2,
+      cy: ann.y + ann.boxH / 2,
+    };
+  }
+  if (ann.kind === 'image') {
+    return {
+      minX: ann.x,
+      minY: ann.y,
+      maxX: ann.x + ann.w,
+      maxY: ann.y + ann.h,
+      cx: ann.x + ann.w / 2,
+      cy: ann.y + ann.h / 2,
+    };
+  }
+  const box = getBoundingBox(ann.points);
+  return {
+    minX: box.minX,
+    minY: box.minY,
+    maxX: box.maxX,
+    maxY: box.maxY,
+    cx: (box.minX + box.maxX) / 2,
+    cy: (box.minY + box.maxY) / 2,
+  };
+}
+
+export function getCombinedBounds(items: AnnotationItem[]) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const item of items) {
+    const b = getAnnotationBounds(item);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+  };
+}
+
+export function scaleAnnotationInBox(
+  ann: AnnotationItem,
+  oldBox: { minX: number; minY: number; maxX: number; maxY: number },
+  newBox: { minX: number; minY: number; maxX: number; maxY: number }
+): AnnotationItem {
+  const oldW = Math.max(4, oldBox.maxX - oldBox.minX);
+  const oldH = Math.max(4, oldBox.maxY - oldBox.minY);
+  const newW = Math.max(8, newBox.maxX - newBox.minX);
+  const newH = Math.max(8, newBox.maxY - newBox.minY);
+  const sx = newW / oldW;
+  const sy = newH / oldH;
+  const mapX = (x: number) => newBox.minX + (x - oldBox.minX) * sx;
+  const mapY = (y: number) => newBox.minY + (y - oldBox.minY) * sy;
+
+  if (ann.kind === 'line') {
+    return {
+      ...ann,
+      x1: mapX(ann.x1),
+      y1: mapY(ann.y1),
+      x2: mapX(ann.x2),
+      y2: mapY(ann.y2),
+    };
+  }
+  if (ann.kind === 'circle') {
+    const avgS = (sx + sy) / 2;
+    return {
+      ...ann,
+      cx: mapX(ann.cx),
+      cy: mapY(ann.cy),
+      r: Math.max(6, ann.r * avgS),
+    };
+  }
+  if (ann.kind === 'ellipse') {
+    return {
+      ...ann,
+      cx: mapX(ann.cx),
+      cy: mapY(ann.cy),
+      rx: Math.max(6, ann.rx * sx),
+      ry: Math.max(6, ann.ry * sy),
+    };
+  }
+  if (ann.kind === 'rect') {
+    return {
+      ...ann,
+      cx: mapX(ann.cx),
+      cy: mapY(ann.cy),
+      w: Math.max(12, ann.w * sx),
+      h: Math.max(12, ann.h * sy),
+    };
+  }
+  if (ann.kind === 'latex') {
+    const avgS = (sx + sy) / 2;
+    return {
+      ...ann,
+      x: mapX(ann.x),
+      y: mapY(ann.y),
+      boxW: Math.max(24, ann.boxW * avgS),
+      boxH: Math.max(18, ann.boxH * avgS),
+      fontSize: Math.max(10, Math.min(72, ann.fontSize * avgS)),
+    };
+  }
+  if (ann.kind === 'image') {
+    return {
+      ...ann,
+      x: mapX(ann.x),
+      y: mapY(ann.y),
+      w: Math.max(24, ann.w * sx),
+      h: Math.max(24, ann.h * sy),
+    };
+  }
+  return {
+    ...ann,
+    points: ann.points.map((p) => ({ ...p, x: mapX(p.x), y: mapY(p.y) })),
+  };
+}
+
+export function getPressureOutlinePoints(points: Point[], width: number): number[][] {
+  if (points.length === 0) return [];
+  const hasRealPressure = points.some(
+    (pt) => pt.p !== undefined && pt.p > 0.01 && Math.abs(pt.p - 0.5) > 0.03
+  );
+  const input = points.map((pt) => [pt.x, pt.y, pt.p ?? 0.5]);
+  return getStroke(input, {
+    size: hasRealPressure ? width * 1.45 : width * 1.25,
+    thinning: hasRealPressure ? 0.45 : 0.24,
+    smoothing: 0.5,
+    streamline: 0.44,
+    simulatePressure: !hasRealPressure,
+    start: { cap: true, taper: 0 },
+    end: { cap: true, taper: hasRealPressure ? 0 : Math.min(6, width * 1.5) },
+  });
+}
+
+export function outlineToSvgPath(outline: number[][]): string {
+  if (outline.length === 0) return '';
+  if (outline.length === 1) {
+    const [x, y] = outline[0];
+    return `M ${x.toFixed(2)} ${y.toFixed(2)} Z`;
+  }
+  const d: string[] = [];
+  const [x0, y0] = outline[0];
+  const [x1, y1] = outline[1];
+  d.push(`M ${x0.toFixed(2)} ${y0.toFixed(2)}`);
+  d.push(`Q ${x0.toFixed(2)} ${y0.toFixed(2)} ${((x0 + x1) / 2).toFixed(2)} ${((y0 + y1) / 2).toFixed(2)}`);
+  for (let i = 1; i < outline.length; i++) {
+    const [ax, ay] = outline[i];
+    const [bx, by] = outline[(i + 1) % outline.length];
+    d.push(`Q ${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + bx) / 2).toFixed(2)} ${((ay + by) / 2).toFixed(2)}`);
+  }
+  d.push('Z');
+  return d.join(' ');
+}
+
+export function pointsToPressureSvgPath(points: Point[], width: number): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) {
+    const r = Math.max(0.75, width * 0.55);
+    const cx = points[0].x;
+    const cy = points[0].y;
+    return `M ${(cx - r).toFixed(2)} ${cy.toFixed(2)} a ${r.toFixed(2)} ${r.toFixed(2)} 0 1 0 ${(r * 2).toFixed(2)} 0 a ${r.toFixed(2)} ${r.toFixed(2)} 0 1 0 ${(-r * 2).toFixed(2)} 0 Z`;
+  }
+  return outlineToSvgPath(getPressureOutlinePoints(points, width));
+}
+
+export function pointsToSmoothSvgPath(points: Point[]): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) {
+    return `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)} L ${(points[0].x + 0.1).toFixed(2)} ${(points[0].y + 0.1).toFixed(2)}`;
+  }
+  let d = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const midX = (points[i].x + points[i + 1].x) / 2;
+    const midY = (points[i].y + points[i + 1].y) / 2;
+    d += ` Q ${points[i].x.toFixed(2)} ${points[i].y.toFixed(2)} ${midX.toFixed(2)} ${midY.toFixed(2)}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last.x.toFixed(2)} ${last.y.toFixed(2)}`;
+  return d;
+}
+
+export function translateAnnotation(ann: AnnotationItem, dx: number, dy: number): AnnotationItem {
+  if (ann.kind === 'line') {
+    return { ...ann, x1: ann.x1 + dx, y1: ann.y1 + dy, x2: ann.x2 + dx, y2: ann.y2 + dy };
+  }
+  if (ann.kind === 'circle') {
+    return { ...ann, cx: ann.cx + dx, cy: ann.cy + dy };
+  }
+  if (ann.kind === 'ellipse' || ann.kind === 'rect') {
+    return { ...ann, cx: ann.cx + dx, cy: ann.cy + dy };
+  }
+  if (ann.kind === 'latex' || ann.kind === 'image') {
+    return { ...ann, x: ann.x + dx, y: ann.y + dy };
+  }
+  return {
+    ...ann,
+    points: ann.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })),
+  };
+}
+
+export function computeConvexHull(points: Point[]): Point[] {
+  if (points.length <= 3) return points;
+  const sorted = [...points].sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const cross = (o: Point, a: Point, b: Point) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+  const lower: Point[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+  const upper: Point[] = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return [...lower, ...upper];
+}
+
+export function expandPolygon(points: Point[], pad: number): Point[] {
+  if (points.length === 0 || pad === 0) return points;
+  let cx = 0;
+  let cy = 0;
+  for (const p of points) {
+    cx += p.x;
+    cy += p.y;
+  }
+  cx /= points.length;
+  cy /= points.length;
+  return points.map((p) => {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.001) return p;
+    return { x: p.x + (dx / len) * pad, y: p.y + (dy / len) * pad };
+  });
+}
+
+export function getRectCorners(rect: Pick<RectShapeAnnotation, 'cx' | 'cy' | 'w' | 'h' | 'rotation'>): Point[] {
+  const hw = rect.w / 2;
+  const hh = rect.h / 2;
+  const cosR = Math.cos(rect.rotation);
+  const sinR = Math.sin(rect.rotation);
+  const local: [number, number][] = [
+    [-hw, -hh],
+    [hw, -hh],
+    [hw, hh],
+    [-hw, hh],
+  ];
+  return local.map(([lx, ly]) => ({
+    x: rect.cx + lx * cosR - ly * sinR,
+    y: rect.cy + lx * sinR + ly * cosR,
+  }));
+}
+
+export function isShapeAnnotation(
+  ann: AnnotationItem
+): ann is LineShapeAnnotation | CircleShapeAnnotation | EllipseShapeAnnotation | RectShapeAnnotation {
+  return (
+    ann.kind === 'line' ||
+    ann.kind === 'circle' ||
+    ann.kind === 'ellipse' ||
+    ann.kind === 'rect'
+  );
+}
+
