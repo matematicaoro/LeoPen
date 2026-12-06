@@ -1,4 +1,4 @@
-import leoPenBrand from '../assets/leo-pen-brand.png';
+import leoPenBrand from '../assets/leo125-logo.png';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,

@@ -1,5 +1,5 @@
 import { inheritedPageSize } from './utils/pageSize';
-import leoPenBrand from './assets/leo-pen-brand.png';
+import leoPenBrand from './assets/leo125-icon.png';
 import { exportProject, importProject } from './utils/projectFile';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -250,7 +250,7 @@ export default function App() {
   // Populate canonical URL and absolute og:url / og:image metadata for SEO & social cards
   useEffect(() => {
     const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
-    const absoluteImg = `${window.location.origin}${import.meta.env.BASE_URL}leo122-512.png`;
+    const absoluteImg = `${window.location.origin}${import.meta.env.BASE_URL}leo125-512.png`;
 
     let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonicalEl) {
