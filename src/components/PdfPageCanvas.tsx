@@ -165,7 +165,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
           setIsNearViewport(entry.isIntersecting);
         }
       },
-      { rootMargin: '900px 0px' }
+      { rootMargin: '350px 0px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -201,8 +201,14 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
 
           const baseViewport = pdfPage.getViewport({ scale: 1 });
           const fitScale = page.width / baseViewport.width;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2.25);
-          const effectiveScale = Math.min(Math.max(debouncedZoom, 1) * dpr, 3.5);
+          const dpr = Math.max(1.5, window.devicePixelRatio || 1);
+          // Supersampling with a bounded bitmap (about 48 MB maximum per PDF page).
+          const logicalHeight = baseViewport.height * fitScale;
+          const effectiveScale = Math.min(
+            debouncedZoom * dpr,
+            Math.sqrt(12_000_000 / (page.width * logicalHeight)),
+            8192 / Math.max(page.width, logicalHeight)
+          );
           const renderScale = fitScale * effectiveScale;
           const viewport = pdfPage.getViewport({ scale: renderScale });
 
@@ -219,8 +225,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
           }) as unknown as { cancel: () => void; promise: Promise<void> };
 
           await renderTask.promise;
-        } catch {
-          // Ignore cancellation errors during fast scroll/zoom/unmount
+        } catch (error) {
+          if (!cancelled && (error as Error)?.name !== 'RenderingCancelledException') console.error('Leo Pen: rendering PDF', error);
         }
       })();
     }, page.index < 3 ? 0 : 45);
