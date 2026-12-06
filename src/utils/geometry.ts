@@ -134,7 +134,7 @@ export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResu
   }
 
   // 2. Closed curve check (circle or ellipse)
-  const samples = resamplePoints(rawPoints, 4);
+  const samples = resamplePoints(rawPoints, Math.max(1, Math.min(4, totalLen / 80)));
   if (samples.length < 10 || bboxDiag < 26) return null;
 
   // Arc-length weighted centroid (resampling gives uniform spacing)
@@ -161,6 +161,131 @@ export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResu
   const isNearClosed = endToEnd <= Math.max(46, bboxDiag * 0.42);
   const hasFullSweep = Math.abs(totalAngle) >= Math.PI * 1.62;
   if (!isNearClosed && !hasFullSweep) return null;
+
+  // Check Shoelace polygon enclosed area once for both rectangle and ellipse classification
+  let signedArea2 = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const a = samples[i];
+    const b = samples[(i + 1) % samples.length];
+    signedArea2 += a.x * b.y - b.x * a.y;
+  }
+  const polyArea = Math.abs(signedArea2) / 2;
+
+  // 2a. Rectangle / Square detection across orientations in [-45°, +45°] + PCA theta
+  const evalRectFit = (ang: number) => {
+    const c = Math.cos(-ang);
+    const s = Math.sin(-ang);
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const us: number[] = [];
+    const vs: number[] = [];
+    for (const p of samples) {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const u = dx * c - dy * s;
+      const v = dx * s + dy * c;
+      us.push(u);
+      vs.push(v);
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const w = maxU - minU;
+    const h = maxV - minV;
+    if (w < 12 || h < 12) return null;
+    const halfW = w / 2;
+    const halfH = h / 2;
+    const uCenter = (minU + maxU) / 2;
+    const vCenter = (minV + maxV) / 2;
+    const areaRatio = polyArea / (w * h);
+
+    const boxErrs: number[] = [];
+    const cornerHit = [false, false, false, false];
+    let sideL = 0;
+    let sideR = 0;
+    let sideT = 0;
+    let sideB = 0;
+
+    for (let i = 0; i < us.length; i++) {
+      const uNorm = (us[i] - uCenter) / halfW;
+      const vNorm = (vs[i] - vCenter) / halfH;
+      const cheb = Math.max(Math.abs(uNorm), Math.abs(vNorm));
+      boxErrs.push(Math.abs(cheb - 1));
+      if (uNorm * uNorm + vNorm * vNorm > 1.3 && Math.abs(uNorm) > 0.7 && Math.abs(vNorm) > 0.7) {
+        const qIdx = (uNorm >= 0 ? 0 : 1) + (vNorm >= 0 ? 0 : 2);
+        cornerHit[qIdx] = true;
+      }
+      if (uNorm < -0.8) sideL++;
+      if (uNorm > 0.8) sideR++;
+      if (vNorm < -0.8) sideT++;
+      if (vNorm > 0.8) sideB++;
+    }
+
+    boxErrs.sort((a, b) => a - b);
+    const meanBoxErr = boxErrs.reduce((acc, v) => acc + v, 0) / boxErrs.length;
+    const p90BoxErr = boxErrs[Math.min(boxErrs.length - 1, Math.floor(boxErrs.length * 0.9))];
+    const cornerQuadrants = cornerHit.filter(Boolean).length;
+    const allSidesPresent = sideL >= 2 && sideR >= 2 && sideT >= 2 && sideB >= 2;
+    return {
+      ang,
+      w,
+      h,
+      uCenter,
+      vCenter,
+      areaRatio,
+      meanBoxErr,
+      p90BoxErr,
+      cornerQuadrants,
+      allSidesPresent,
+    };
+  };
+
+  const candidateAngles: number[] = [0];
+  for (let deg = -45; deg <= 45; deg += 2) {
+    if (deg !== 0) candidateAngles.push((deg * Math.PI) / 180);
+  }
+  let bestRect = evalRectFit(0);
+  for (const ang of candidateAngles) {
+    const res = evalRectFit(ang);
+    if (!res) continue;
+    if (!bestRect || res.meanBoxErr < bestRect.meanBoxErr - (ang === 0 ? -0.008 : 0.006)) {
+      bestRect = res;
+    }
+  }
+
+  if (bestRect) {
+    const rectPerim = 2 * (bestRect.w + bestRect.h);
+    const isRectArea = bestRect.areaRatio >= 0.80 && bestRect.areaRatio <= 1.05;
+    const isRectBoundary = bestRect.meanBoxErr <= 0.15 && bestRect.p90BoxErr <= 0.30;
+    const isRectCorners =
+      bestRect.cornerQuadrants >= 3 ||
+      (bestRect.cornerQuadrants >= 2 && bestRect.areaRatio >= 0.84 && bestRect.meanBoxErr <= 0.12);
+    const isRectPerim = totalLen >= rectPerim * 0.78 && totalLen <= rectPerim * 1.34;
+
+    if (endToEnd <= Math.max(12, bboxDiag * 0.25) && bestRect.allSidesPresent && isRectArea && isRectBoundary && isRectCorners && isRectPerim) {
+      let rectRot = bestRect.ang;
+      const deg = (rectRot * 180) / Math.PI;
+      if (Math.abs(deg) < 4) rectRot = 0;
+
+      // Re-evaluate extents cleanly at snapped angle if snapped to 0
+      const snappedEval = rectRot !== bestRect.ang ? evalRectFit(rectRot) ?? bestRect : bestRect;
+      const cosA = Math.cos(rectRot);
+      const sinA = Math.sin(rectRot);
+      const rectCx = cx + snappedEval.uCenter * cosA - snappedEval.vCenter * sinA;
+      const rectCy = cy + snappedEval.uCenter * sinA + snappedEval.vCenter * cosA;
+      return {
+        kind: 'rect',
+        cx: rectCx,
+        cy: rectCy,
+        w: snappedEval.w,
+        h: snappedEval.h,
+        rotation: rectRot,
+      };
+    }
+  }
 
   // 2x2 Covariance PCA to extract orientation and principal radii
   let sxx = 0;
@@ -214,131 +339,6 @@ export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResu
   const rx = rmsRx * 0.78 + halfW * 0.22;
   const ry = rmsRy * 0.78 + halfH * 0.22;
   if (rx < 10 || ry < 10) return null;
-
-  // Check Shoelace polygon enclosed area once for both rectangle and ellipse classification
-  let signedArea2 = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const a = samples[i];
-    const b = samples[(i + 1) % samples.length];
-    signedArea2 += a.x * b.y - b.x * a.y;
-  }
-  const polyArea = Math.abs(signedArea2) / 2;
-
-  // 2a. Rectangle / Square detection across orientations in [-45°, +45°] + PCA theta
-  const evalRectFit = (ang: number) => {
-    const c = Math.cos(-ang);
-    const s = Math.sin(-ang);
-    let minU = Infinity;
-    let maxU = -Infinity;
-    let minV = Infinity;
-    let maxV = -Infinity;
-    const us: number[] = [];
-    const vs: number[] = [];
-    for (const p of samples) {
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      const u = dx * c - dy * s;
-      const v = dx * s + dy * c;
-      us.push(u);
-      vs.push(v);
-      if (u < minU) minU = u;
-      if (u > maxU) maxU = u;
-      if (v < minV) minV = v;
-      if (v > maxV) maxV = v;
-    }
-    const w = maxU - minU;
-    const h = maxV - minV;
-    if (w < 20 || h < 20) return null;
-    const halfW = w / 2;
-    const halfH = h / 2;
-    const uCenter = (minU + maxU) / 2;
-    const vCenter = (minV + maxV) / 2;
-    const areaRatio = polyArea / (w * h);
-
-    const boxErrs: number[] = [];
-    const cornerHit = [false, false, false, false];
-    let sideL = 0;
-    let sideR = 0;
-    let sideT = 0;
-    let sideB = 0;
-
-    for (let i = 0; i < us.length; i++) {
-      const uNorm = (us[i] - uCenter) / halfW;
-      const vNorm = (vs[i] - vCenter) / halfH;
-      const cheb = Math.max(Math.abs(uNorm), Math.abs(vNorm));
-      boxErrs.push(Math.abs(cheb - 1));
-      if (uNorm * uNorm + vNorm * vNorm > 1.3 && Math.abs(uNorm) > 0.7 && Math.abs(vNorm) > 0.7) {
-        const qIdx = (uNorm >= 0 ? 0 : 1) + (vNorm >= 0 ? 0 : 2);
-        cornerHit[qIdx] = true;
-      }
-      if (uNorm < -0.8) sideL++;
-      if (uNorm > 0.8) sideR++;
-      if (vNorm < -0.8) sideT++;
-      if (vNorm > 0.8) sideB++;
-    }
-
-    boxErrs.sort((a, b) => a - b);
-    const meanBoxErr = boxErrs.reduce((acc, v) => acc + v, 0) / boxErrs.length;
-    const p90BoxErr = boxErrs[Math.min(boxErrs.length - 1, Math.floor(boxErrs.length * 0.9))];
-    const cornerQuadrants = cornerHit.filter(Boolean).length;
-    const allSidesPresent = sideL >= 2 && sideR >= 2 && sideT >= 2 && sideB >= 2;
-    return {
-      ang,
-      w,
-      h,
-      uCenter,
-      vCenter,
-      areaRatio,
-      meanBoxErr,
-      p90BoxErr,
-      cornerQuadrants,
-      allSidesPresent,
-    };
-  };
-
-  const candidateAngles: number[] = [0];
-  for (let deg = -40; deg <= 45; deg += 5) {
-    if (deg !== 0) candidateAngles.push((deg * Math.PI) / 180);
-  }
-  let bestRect = evalRectFit(0);
-  for (const ang of candidateAngles) {
-    const res = evalRectFit(ang);
-    if (!res) continue;
-    if (!bestRect || res.meanBoxErr < bestRect.meanBoxErr - (ang === 0 ? -0.008 : 0.006)) {
-      bestRect = res;
-    }
-  }
-
-  if (bestRect) {
-    const rectPerim = 2 * (bestRect.w + bestRect.h);
-    const isRectArea = bestRect.areaRatio >= 0.845 && bestRect.areaRatio <= 1.05;
-    const isRectBoundary = bestRect.meanBoxErr <= 0.105 && bestRect.p90BoxErr <= 0.21;
-    const isRectCorners =
-      bestRect.cornerQuadrants >= 3 ||
-      (bestRect.cornerQuadrants >= 2 && bestRect.areaRatio >= 0.87 && bestRect.meanBoxErr <= 0.085);
-    const isRectPerim = totalLen >= rectPerim * 0.78 && totalLen <= rectPerim * 1.34;
-
-    if (bestRect.allSidesPresent && isRectArea && isRectBoundary && isRectCorners && isRectPerim) {
-      let rectRot = bestRect.ang;
-      const deg = (rectRot * 180) / Math.PI;
-      if (Math.abs(deg) < 7) rectRot = 0;
-
-      // Re-evaluate extents cleanly at snapped angle if snapped to 0
-      const snappedEval = rectRot !== bestRect.ang ? evalRectFit(rectRot) ?? bestRect : bestRect;
-      const cosA = Math.cos(rectRot);
-      const sinA = Math.sin(rectRot);
-      const rectCx = cx + snappedEval.uCenter * cosA - snappedEval.vCenter * sinA;
-      const rectCy = cy + snappedEval.uCenter * sinA + snappedEval.vCenter * cosA;
-      return {
-        kind: 'rect',
-        cx: rectCx,
-        cy: rectCy,
-        w: snappedEval.w,
-        h: snappedEval.h,
-        rotation: rectRot,
-      };
-    }
-  }
 
   // 2b. Circle / Ellipse validation
   const orientedBoxArea = (maxU - minU) * (maxV - minV);
