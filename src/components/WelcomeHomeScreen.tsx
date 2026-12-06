@@ -132,7 +132,7 @@ export const WelcomeHomeScreen: React.FC<WelcomeHomeScreenProps> = ({
               <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
                 Scegli un PDF dal tuo dispositivo oppure crea un nuovo quaderno vuoto.
               </p>
-              <span className="text-[10px] text-slate-500">Versione 1.2.2</span>
+              <span className="text-[10px] text-slate-500">Versione 1.2.3</span>
             </div>
           </div>
 

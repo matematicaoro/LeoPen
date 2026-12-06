@@ -175,6 +175,7 @@ export default function App() {
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [addPageTemplate, setAddPageTemplate] = useState<PageTemplate>('grid5mm');
+  const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null);
   const [latexModalState, setLatexModalState] = useState<{
     open: boolean;
     editingAnn: LatexAnnotation | null;
@@ -701,28 +702,6 @@ export default function App() {
     showToast(`Creato "${nextDoc.title}" (${nextDoc.pages.length} pagine).`);
   };
 
-  // Append blank/grid page to end of current document
-  const handleAddPage = () => {
-    if (!doc) return;
-    const newPage: LessonPage = {
-      index: doc.pages.length,
-      ...inheritedPageSize(doc.pages, doc.pages.length - 1),
-      template: addPageTemplate,
-      label: `Pagina ${doc.pages.length + 1}`,
-    };
-    setDoc((prev) =>
-      prev
-        ? {
-            ...prev,
-            pages: [...prev.pages, newPage],
-            updatedAt: Date.now(),
-          }
-        : prev
-    );
-
-    showToast(`Aggiunta Pagina ${newPage.index + 1}`);
-  };
-
   // Insert intermediate blank/grid page right after target pageIndex
   const handleInsertPageAfter = useCallback(
     (afterIndex: number) => {
@@ -757,12 +736,12 @@ export default function App() {
       setDoc(nextDoc);
       setSelectedAnnotationIds([]);
 
-      showToast(`Inserito foglio dopo pagina ${afterIndex + 1}.`);
+      showToast(afterIndex < 0 ? "Inserito foglio all’inizio." : `Inserito foglio dopo pagina ${afterIndex + 1}.`);
 
       window.requestAnimationFrame(() => {
         setActivePageIndex(insertAt);
         const el = viewportRef.current?.querySelector(`[data-page-index="${insertAt}"]`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el?.scrollIntoView({ behavior: 'instant', block: 'start' });
       });
     },
     [addPageTemplate, showToast]
@@ -1135,6 +1114,7 @@ export default function App() {
   // Viewport Pan in Navigate Mode (plus Ctrl+Wheel Zoom)
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (interactionMode !== 'navigate') return;
+    if ((e.target as HTMLElement).closest?.('button, input, select, textarea, a')) return;
     if (e.pointerType === 'touch') return; // Native touch scrolling & pinch-zoom handle touch!
     const el = viewportRef.current;
     if (!el) return;
@@ -1282,7 +1262,7 @@ export default function App() {
       pageEls.forEach((el) => {
         const idx = Number(el.dataset.pageIndex ?? 0);
         const rect = el.getBoundingClientRect();
-        const d = Math.abs(rect.top - vpTop);
+        const d = vpTop < rect.top ? rect.top - vpTop : vpTop > rect.bottom ? vpTop - rect.bottom : 0;
         if (d < bestDist) {
           bestDist = d;
           closestIdx = idx;
@@ -2406,7 +2386,6 @@ export default function App() {
                   if (window.innerWidth < 1024) setThumbnailsSidebarOpen(false);
                 }}
                 onToggleBookmark={handleOpenBookmarkEditor}
-                onInsertPageAfter={handleInsertPageAfter}
                 onDeletePage={handleDeletePage}
               />
             </div>
@@ -2513,12 +2492,12 @@ export default function App() {
                   <div className="mx-1 h-4 w-px bg-slate-700" />
                   <button
                     type="button"
-                    onClick={() => handleInsertPageAfter(activePageIndex)}
-                    title="Inserisci foglio bianco/quadretti dopo questa pagina"
+                    onClick={() => setInsertAfterIndex(activePageIndex)}
+                    title="Scegli posizione e tipo del nuovo foglio"
                     className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>Foglio</span>
+                    <span>Inserisci pagina</span>
                   </button>
                   <div className="mx-1 h-4 w-px bg-slate-700" />
                 </>
@@ -2585,12 +2564,12 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleInsertPageAfter(activePageIndex)}
-                    title={`Inserisci un nuovo foglio (${addPageTemplate}) subito dopo Pagina ${activePageIndex + 1}`}
+                    onClick={() => setInsertAfterIndex(activePageIndex)}
+                    title="Scegli posizione e tipo del nuovo foglio"
                     className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>Inserisci foglio dopo pag. {activePageIndex + 1}</span>
+                    <span>Inserisci pagina</span>
                   </button>
                 </div>
               )}
@@ -2631,31 +2610,6 @@ export default function App() {
               />
             ))}
 
-            {/* Quick Append Page Footer Action for Teacher */}
-            {(
-              <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:px-4 sm:py-2.5 shadow-sm">
-                <Grid className="h-4 w-4 text-slate-400" />
-                <select
-                  value={addPageTemplate}
-                  onChange={(e) => setAddPageTemplate(e.target.value as PageTemplate)}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 focus:outline-none"
-                >
-                  <option value="grid5mm">Quadretti 5 mm</option>
-                  <option value="cartesian">Piano Cartesiano</option>
-                  <option value="millimeter">Carta Millimetrata</option>
-                  <option value="lined">Rigato con Margine</option>
-                  <option value="blank">Foglio Bianco</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={handleAddPage}
-                  className="flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Aggiungi Pagina</span>
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
@@ -2855,6 +2809,33 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {doc && insertAfterIndex !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4" onClick={() => setInsertAfterIndex(null)}>
+          <form role="dialog" aria-modal="true" aria-label="Inserisci pagina" className="w-full max-w-sm space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); handleInsertPageAfter(insertAfterIndex); setInsertAfterIndex(null); }}>
+            <h3 className="text-base font-semibold">Inserisci pagina</h3>
+            <label className="block text-sm">Posizione
+              <select autoFocus className="mt-1 block w-full rounded border border-slate-300 bg-white p-2" value={insertAfterIndex} onChange={e => setInsertAfterIndex(Number(e.target.value))}>
+                <option value={-1}>Prima della prima pagina</option>
+                {doc.pages.map((p, i) => <option key={i} value={i}>Dopo pagina {i + 1}{i === doc.pages.length - 1 ? ' (fine documento)' : ''}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Tipo di foglio
+              <select className="mt-1 block w-full rounded border border-slate-300 bg-white p-2" value={addPageTemplate} onChange={e => setAddPageTemplate(e.target.value as PageTemplate)}>
+                <option value="grid5mm">Quadretti 5 mm</option>
+                <option value="cartesian">Piano cartesiano</option>
+                <option value="millimeter">Carta millimetrata</option>
+                <option value="lined">Rigato con margine</option>
+                <option value="blank">Foglio bianco</option>
+              </select>
+            </label>
+            <p className="text-xs text-slate-500">Il foglio mantiene le dimensioni della pagina di riferimento.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="rounded border border-slate-300 px-3 py-2 text-sm" onClick={() => setInsertAfterIndex(null)}>Annulla</button>
+              <button type="submit" className="rounded bg-slate-900 px-3 py-2 text-sm text-white">Inserisci</button>
+            </div>
+          </form>
+        </div>
+      )}
       <GeneratePdfModal
         isOpen={generateModalOpen}
         onClose={() => setGenerateModalOpen(false)}
@@ -2872,7 +2853,6 @@ export default function App() {
           canEditPages={true}
           onSelectPage={scrollToPage}
           onToggleBookmark={handleOpenBookmarkEditor}
-          onInsertPageAfter={handleInsertPageAfter}
           onDeletePage={handleDeletePage}
         />
       )}
