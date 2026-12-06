@@ -1,12 +1,16 @@
 import type { LessonDocument } from '../types/lesson';
 import { base64ToUint8Array } from './pdfVector';
 // Binary container: magic + JSON byte length + JSON + original PDF bytes.
-export async function exportProject(doc: LessonDocument) {
-  const pdf = doc.pdfBlob ?? (doc.pdfBase64 ? new Blob([base64ToUint8Array(doc.pdfBase64)], {type:'application/pdf'}) : new Blob());
-  const json = new TextEncoder().encode(JSON.stringify({...doc,pdfBlob:undefined,pdfBase64:null}));
+export const PROJECT_FORMAT_VERSION = 1;
+export function buildProjectBlob(doc: LessonDocument): Blob {
+  const pdf = doc.pdfBlob ?? (doc.pdfBase64 ? new Blob([base64ToUint8Array(doc.pdfBase64) as unknown as BlobPart], {type:'application/pdf'}) : new Blob());
+  const json = new TextEncoder().encode(JSON.stringify({...doc,pdfBlob:undefined,pdfBase64:null,formatVersion:PROJECT_FORMAT_VERSION}));
   const header = new Uint8Array(12); header.set(new TextEncoder().encode('LEOPEN01'));
   new DataView(header.buffer).setUint32(8,json.length);
-  const blob = new Blob([header,json,pdf],{type:'application/octet-stream'});
+  return new Blob([header,json,pdf],{type:'application/octet-stream'});
+}
+export async function exportProject(doc: LessonDocument) {
+  const blob = buildProjectBlob(doc);
   const url = URL.createObjectURL(blob); const a = document.createElement('a');
   a.href=url; a.download=(doc.title.replace(/[\\/:*?"<>|]/g,'_') || 'lezione')+'.leopen'; a.click();
   setTimeout(()=>URL.revokeObjectURL(url),60000);

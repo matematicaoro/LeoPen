@@ -1,4 +1,6 @@
-# Leo Pen 1.0 — Lavagna PDF personale
+# Leo Pen — Lavagna PDF personale
+
+La versione corrente è in `package.json` e compare nella schermata iniziale. Per rilasciare: aggiornare `version` in `package.json` e aggiungere una nota in `NOTE_1.2.md`.
 
 Progetto React/Vite per il solo docente. Non esiste un server di lezione, una stanza condivisa o un ruolo studente. Nessuna chiave Gemini richiesta.
 

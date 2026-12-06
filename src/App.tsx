@@ -378,6 +378,24 @@ export default function App() {
     }
   }, [showToast]);
 
+  // Salvataggio immediato quando la scheda passa in background o viene chiusa
+  // (su tablet è l'evento più affidabile prima che il browser sospenda l'app).
+  useEffect(() => {
+    const flush = () => {
+      const current = docRef.current;
+      if (!current) return;
+      void saveActiveDocumentLocal(current).catch((error) => console.error('Leo Pen: flush sessione', error));
+      void saveToArchive(current, false);
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [saveToArchive]);
+
   useEffect(() => {
     if (!doc) return;
     const timer = window.setTimeout(() => {
