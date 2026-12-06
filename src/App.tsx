@@ -226,8 +226,24 @@ export default function App() {
   const computeFitZoom = useCallback(() => {
     const vw = viewportRef.current?.clientWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1024);
     const padding = vw < 640 ? 20 : 48;
-    return Math.max(0.35, Math.min(1, Number(((vw - padding) / PAGE_WIDTH).toFixed(2))));
+    return Math.max(0.35, Math.min(3, Math.floor((vw - padding) / PAGE_WIDTH * 100) / 100));
   }, []);
+
+  const computePageZoom = useCallback(() => {
+    const el = viewportRef.current;
+    const page = doc?.pages[activePageIndex] ?? doc?.pages[0];
+    if (!el || !page) return computeFitZoom();
+    const css = window.getComputedStyle(el);
+    const h = el.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) - 48;
+    return Math.max(0.1, Math.min(computeFitZoom(), Math.floor(h / page.height * 100) / 100));
+  }, [doc, activePageIndex, computeFitZoom]);
+
+  // Fit once after the document viewport has mounted.
+  useEffect(() => {
+    if (!doc?.id) return;
+    const frame = window.requestAnimationFrame(() => setZoom(computeFitZoom()));
+    return () => window.cancelAnimationFrame(frame);
+  }, [doc?.id, computeFitZoom]);
 
   // Populate canonical URL and absolute og:url / og:image metadata for SEO & social cards
   useEffect(() => {
@@ -1132,7 +1148,7 @@ export default function App() {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.1 : -0.1;
-      setZoom((z) => Math.max(0.35, Math.min(2.4, Number((z + delta).toFixed(2)))));
+      setZoom((z) => Math.max(0.35, Math.min(3, Number((z + delta).toFixed(2)))));
     }
   };
 
@@ -1917,15 +1933,15 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setZoom(window.innerWidth < 860 ? computeFitZoom() : 1)}
+                  onClick={() => setZoom(1)}
                   className="px-1 font-mono text-[11px] font-medium text-slate-700 tabular-nums"
-                  title="Adatta allo schermo"
+                  title="Ripristina zoom 100%"
                 >
                   {Math.round(zoom * 100)}%
                 </button>
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.1).toFixed(2))))}
+                  onClick={() => setZoom((z) => Math.min(3, Number((z + 0.1).toFixed(2))))}
                   className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900"
                   aria-label="Aumenta zoom"
                 >
@@ -2128,8 +2144,9 @@ export default function App() {
                   onClick={() => setZoom(computeFitZoom())}
                   className="rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-100"
                 >
-                  Adatta pagina
+                  Adatta larghezza
                 </button>
+                <button type="button" onClick={() => setZoom(computePageZoom())} className="rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-100">Pagina intera</button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2566,7 +2583,7 @@ export default function App() {
           )}
 
           {/* Pages Stack */}
-          <div className="flex flex-col items-center gap-6 pb-20">
+          <div className="flex w-max min-w-full flex-col items-center gap-6 pb-20">
             {doc.pages.map((page) => (
               <PdfPageCanvas
                 key={`${doc.id}_${page.index}`}
