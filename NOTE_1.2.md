@@ -15,3 +15,11 @@ Limiti: archivio ancora a record completi, undo/redo e immagini invariati, backu
 - Test Vitest (14): round-trip e validazione `.leopen`, archivio IndexedDB (salvataggio incrementale, accorpamento, snapshot, limite 15), riconoscimento forme.
 - Verificati in ambiente di prova: lint, test, build. Non verificati: browser, penna, PDF reali, offline, sessione di 120 minuti.
 - Non ancora fatto: validazione del documento di recupero al caricamento, backup automatico su file, avviso quota, blocco multi-scheda, immagini come Blob, E2E Playwright, divisione di `App.tsx`.
+
+# Leo Pen 1.3.0 — protezione dei dati
+- **Recupero validato:** il documento di sessione letto da IndexedDB viene controllato (`docValidation.ts`); le annotazioni danneggiate sono scartate e segnalate, il resto si recupera. L'import `.leopen` usa lo stesso controllo, più severo (rifiuta il file).
+- **Backup su cartella:** dal pulsante «Backup su file» si sceglie una cartella; ogni 5 minuti (e quando la scheda va in background) viene scritto un `.leopen` con due copie a rotazione e verifica della dimensione. Solo Edge/Chrome (File System Access API); dopo un riavvio il browser può chiedere di riconfermare il permesso. Promemoria dopo 30 minuti senza copie esterne.
+- **Spazio e persistenza:** avviso oltre l'80% della quota, messaggio specifico se il salvataggio fallisce per spazio esaurito, stato della persistenza nella finestra di backup.
+- **Una sola scheda:** `EditorLockGate` usa le Web Locks; una seconda scheda non parte e propone «Riprova» o «Usa questa scheda» (l'altra viene bloccata).
+- Test: 40 (validazione, backup con cartella simulata, spazio, blocco, recupero). Provato anche in Chromium reale: due schede, caricamento PDF, salvataggio, finestra backup, recupero dopo ricarica.
+- Non verificato: scrittura reale in una cartella (richiede il selettore di sistema), Edge su tablet, sessioni lunghe.

@@ -70,9 +70,13 @@ import {
 } from './utils/exportHandleStore';
 import {
   saveActiveDocumentLocal,
-  loadActiveDocumentLocal,
+  loadActiveDocumentChecked,
   saveArchiveBackupLocal,
 } from './utils/localDocStore';
+import { QUOTA_WARN_RATIO, isQuotaError } from './utils/storageHealth';
+import { useStorageHealth } from './hooks/useStorageHealth';
+import { useAutoBackup } from './hooks/useAutoBackup';
+import { BackupModal } from './components/BackupModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { PdfPageCanvas } from './components/PdfPageCanvas';
 import { GeneratePdfModal } from './components/GeneratePdfModal';
@@ -114,7 +118,8 @@ const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 
 export default function App() {
   const [doc, setDoc] = useState<LessonDocument | null>(null);
-  useEffect(() => { void navigator.storage?.persist?.().catch(() => {}); }, []);
+  const { health: storageHealth } = useStorageHealth();
+  const [fileBackupOpen, setFileBackupOpen] = useState(false);
   const [homeRefreshSignal, setHomeRefreshSignal] = useState(0);
   const { isInstallable, isInstalled, install: triggerPwaInstall } = usePWAInstall();
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('write');
@@ -200,6 +205,7 @@ export default function App() {
 
   const docRef = useRef(doc);
   docRef.current = doc;
+  const backup = useAutoBackup(docRef, doc);
   const activePageIndexRef = useRef(activePageIndex);
   activePageIndexRef.current = activePageIndex;
 
@@ -341,7 +347,15 @@ export default function App() {
   const saveGeneration = useRef(0);
   const [retrySave, setRetrySave] = useState(0);
   const [recovery, setRecovery] = useState<LessonDocument | null>(null);
-  useEffect(() => { void loadActiveDocumentLocal().then(setRecovery).catch(() => setSaveError(true)); }, []);
+  const [recoveryNote, setRecoveryNote] = useState<string | null>(null);
+  const [saveErrorQuota, setSaveErrorQuota] = useState(false);
+  useEffect(() => {
+    void loadActiveDocumentChecked().then((result) => {
+      setRecovery(result.document);
+      if (result.problem) setRecoveryNote(`L'ultimo lavoro salvato è danneggiato e non si può recuperare (${result.problem}). Prova dagli archivi o da un file .leopen.`);
+      else if (result.dropped > 0) setRecoveryNote(`${result.dropped} elementi danneggiati sono stati scartati dal recupero; il resto è intatto.`);
+    }).catch(() => setSaveError(true));
+  }, []);
   useEffect(() => {
     if (!doc) return;
     setRecovery(null);
@@ -349,11 +363,11 @@ export default function App() {
     setActiveSaveStatus('saving');
     void saveActiveDocumentLocal(doc).then(() => {
       if (generation !== saveGeneration.current) return;
-      setSaveError(false); setActiveSaveStatus('saved'); setActiveSavedAt(Date.now());
+      setSaveError(false); setSaveErrorQuota(false); setActiveSaveStatus('saved'); setActiveSavedAt(Date.now());
     }).catch(error => {
       console.error('Leo Pen: salvataggio sessione', error);
       if (generation !== saveGeneration.current) return;
-      setSaveError(true); setActiveSaveStatus('error');
+      setSaveError(true); setSaveErrorQuota(isQuotaError(error)); setActiveSaveStatus('error');
     });
   }, [doc, retrySave]);
   useEffect(() => {
@@ -403,6 +417,11 @@ export default function App() {
     }, 5000);
     return () => window.clearTimeout(timer);
   }, [doc, saveToArchive]);
+
+  const exportTracked = useCallback(
+    (target: LessonDocument) => exportProject(target).then(() => backup.noteManualExport()),
+    [backup.noteManualExport]
+  );
 
   // History helpers
   const pushUndoState = useCallback((snapshotAnns: AnnotationItem[]) => {
@@ -1331,10 +1350,13 @@ export default function App() {
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F4F6F9] text-slate-900">
-      {saveError && <div role="alert" className="bg-red-700 text-white p-2 text-sm">Salvataggio locale non riuscito. Esporta subito il progetto .leopen. <button className="underline" onClick={() => doc && void exportProject(doc).catch(() => showToast('Esportazione non riuscita'))}>Esporta progetto</button></div>}
+      {saveError && <div role="alert" className="bg-red-700 text-white p-2 text-sm">{saveErrorQuota ? 'Spazio del browser esaurito: il lavoro non viene più salvato. Esporta subito il progetto .leopen.' : 'Salvataggio locale non riuscito. Esporta subito il progetto .leopen.'} <button className="underline" onClick={() => doc && void exportTracked(doc).catch(() => showToast('Esportazione non riuscita'))}>Esporta progetto</button></div>}
+      {!saveError && storageHealth.ratio !== null && storageHealth.ratio >= QUOTA_WARN_RATIO && <div role="alert" className="bg-amber-200 p-2 text-sm text-slate-900">Spazio del browser quasi esaurito ({Math.round(storageHealth.ratio * 100)}%). Esporta i progetti importanti ed elimina gli archivi che non servono. <button className="underline" onClick={() => setFileBackupOpen(true)}>Dettagli</button></div>}
+      {doc && backup.stale && <div role="status" className="flex flex-wrap items-center gap-3 bg-amber-100 p-2 text-sm text-slate-900">Nessuna copia su file negli ultimi 30 minuti. {backup.folderName ? <button className="underline" onClick={() => void backup.backupNow()}>Salva copia ora</button> : backup.supported ? <button className="underline" onClick={() => setFileBackupOpen(true)}>Scegli una cartella di backup</button> : null}<button className="underline" onClick={() => void exportTracked(doc).catch(() => showToast('Esportazione non riuscita'))}>Esporta .leopen</button><button className="underline" onClick={backup.dismissReminder}>Più tardi</button></div>}
+      {!doc && recoveryNote && <div role="alert" className="flex items-center gap-3 bg-amber-100 p-2 text-sm text-slate-900">{recoveryNote}<button className="underline" onClick={() => setRecoveryNote(null)}>Chiudi</button></div>}
       {!doc && recovery && <div className="bg-amber-100 p-2 text-sm">Ultimo lavoro recuperabile: {recovery.title} <button className="underline" onClick={() => {setDoc(recovery); setRecovery(null); setActivePageIndex(0);}}>Riprendi</button> <button className="underline ml-3" onClick={() => setRecovery(null)}>Ignora</button></div>}
       {importStatus && <div role="status" className="flex items-center gap-3 bg-amber-100 px-3 py-2 text-sm text-slate-900">{importStatus}{!importBusy && <button onClick={() => setImportStatus(null)} className="underline">Chiudi</button>}</div>}
-      {!isProjectionMode && <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 bg-white px-3 py-1"><button disabled={importBusy} onClick={() => projectInputRef.current?.click()} className="rounded border px-3 py-1 text-sm">Apri progetto .leopen</button><button disabled={!doc || importBusy} onClick={() => doc && void exportProject(doc).catch(error => setImportStatus(String(error)))} className="rounded border px-3 py-1 text-sm disabled:opacity-40">Salva progetto .leopen</button>{doc && <span role="status" className={`self-center text-xs ${activeSaveStatus === 'error' ? 'text-red-700' : 'text-slate-600'}`}>{activeSaveStatus === 'saving' ? 'Salvataggio…' : activeSaveStatus === 'error' ? 'Salvataggio non riuscito' : activeSavedAt ? `Sessione salvata · ${new Date(activeSavedAt).toLocaleTimeString('it-IT')}` : 'Sessione locale'}</span>}{doc && activeSaveStatus === 'error' && <button className="rounded border px-2 text-xs" onClick={() => setRetrySave(n => n+1)}>Riprova</button>}</div>}
+      {!isProjectionMode && <div className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 bg-white px-3 py-1"><button disabled={importBusy} onClick={() => projectInputRef.current?.click()} className="rounded border px-3 py-1 text-sm">Apri progetto .leopen</button><button disabled={!doc || importBusy} onClick={() => doc && void exportTracked(doc).catch(error => setImportStatus(String(error)))} className="rounded border px-3 py-1 text-sm disabled:opacity-40">Salva progetto .leopen</button><button onClick={() => setFileBackupOpen(true)} title="Backup su file e spazio del browser" className="inline-flex items-center gap-1 rounded border px-3 py-1 text-sm"><span aria-hidden="true" className={`inline-block h-2 w-2 rounded-full ${backup.status === 'ready' || backup.status === 'working' ? 'bg-emerald-500' : backup.status === 'needs-permission' || backup.status === 'error' ? 'bg-amber-500' : 'bg-slate-300'}`} />Backup su file</button>{doc && <span role="status" className={`self-center text-xs ${activeSaveStatus === 'error' ? 'text-red-700' : 'text-slate-600'}`}>{activeSaveStatus === 'saving' ? 'Salvataggio…' : activeSaveStatus === 'error' ? 'Salvataggio non riuscito' : activeSavedAt ? `Sessione salvata · ${new Date(activeSavedAt).toLocaleTimeString('it-IT')}` : 'Sessione locale'}</span>}{doc && activeSaveStatus === 'error' && <button className="rounded border px-2 text-xs" onClick={() => setRetrySave(n => n+1)}>Riprova</button>}</div>}
       <input ref={projectInputRef} type="file" accept=".leopen" onChange={handlePdfFileUpload} className="hidden" />
       {/* Hidden PDF & Image File Inputs */}
       <input
@@ -2703,7 +2725,7 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-0.5">
-                <button className="rounded border p-2 text-xs" onClick={() => void exportProject(doc).catch(() => showToast('Esportazione progetto non riuscita'))}>Esporta .leopen</button>
+                <button className="rounded border p-2 text-xs" onClick={() => void exportTracked(doc).catch(() => showToast('Esportazione progetto non riuscita'))}>Esporta .leopen</button>
                 <button className="rounded border p-2 text-xs" onClick={() => projectInputRef.current?.click()}>Importa .leopen</button>
                 <button
                   type="button"
@@ -2995,6 +3017,14 @@ export default function App() {
         onForceSaveNow={doc ? async () => { await saveToArchive(doc, true); } : undefined}
       />
 
+      <BackupModal
+        isOpen={fileBackupOpen}
+        onClose={() => setFileBackupOpen(false)}
+        backup={backup}
+        storage={storageHealth}
+        canExport={Boolean(doc)}
+        onExportNow={() => doc && void exportTracked(doc).catch(() => showToast('Esportazione non riuscita'))}
+      />
       <PrivacyModal
         isOpen={privacyModalOpen}
         onClose={() => setPrivacyModalOpen(false)}
