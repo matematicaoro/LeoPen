@@ -1,4 +1,4 @@
-import leoPenBrand from '../assets/leo125-icon.png';
+import leoPenBrand from '../assets/leo125-logo.png';
 import React, { useState } from 'react';
 import { Check, Copy, Download, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';

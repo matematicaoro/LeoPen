@@ -250,7 +250,7 @@ export default function App() {
   // Populate canonical URL and absolute og:url / og:image metadata for SEO & social cards
   useEffect(() => {
     const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
-    const absoluteImg = `${window.location.origin}${import.meta.env.BASE_URL}leo125-512.png`;
+    const absoluteImg = `${window.location.origin}${import.meta.env.BASE_URL}leo126-512.png`;
 
     let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonicalEl) {
