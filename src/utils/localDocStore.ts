@@ -1,3 +1,4 @@
+import { sanitizeDocument } from './docValidation';
 import type {
   LocalArchiveSummary,
   LocalSnapshotMeta,
@@ -126,6 +127,23 @@ export async function loadActiveDocumentLocal(): Promise<LessonDocument | null> 
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
   } finally { db.close(); }
+}
+
+export interface CheckedActiveDocument {
+  document: LessonDocument | null;
+  /** Annotazioni danneggiate scartate durante il recupero. */
+  dropped: number;
+  /** Motivo per cui il documento non è recuperabile. */
+  problem?: string;
+}
+
+/** Come loadActiveDocumentLocal, ma valida il contenuto e scarta solo le parti danneggiate. */
+export async function loadActiveDocumentChecked(): Promise<CheckedActiveDocument> {
+  const raw = await loadActiveDocumentLocal();
+  if (!raw) return { document: null, dropped: 0 };
+  const result = sanitizeDocument(raw);
+  if (!result.document) return result;
+  return { ...result, document: { ...result.document, pdfBlob: raw.pdfBlob, pdfBase64: raw.pdfBase64 ?? null } };
 }
 
 export function saveArchiveBackupLocal(doc: LessonDocument, createSnapshot = false): Promise<{updatedAt:number; snapshotCount:number}> {
