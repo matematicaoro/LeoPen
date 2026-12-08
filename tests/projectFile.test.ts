@@ -47,6 +47,18 @@ describe('formato .leopen', () => {
     await expect(importProject(buildProjectBlob(doc))).rejects.toThrow('PDF mancante');
   });
 
+  it('rifiuta un\'immagine con indirizzo non valido', async () => {
+    const doc = makeDoc();
+    (doc.annotations as unknown[]).push({id: 'i1', kind: 'image', pageIndex: 0, color: '#000', width: 1, createdAt: 1, x: 0, y: 0, w: 5, h: 5, dataUrl: 'http://esempio.it/x.png'});
+    await expect(importProject(buildProjectBlob(doc))).rejects.toThrow('immagine non valida');
+  });
+
+  it('rifiuta un tratto con coordinate non numeriche', async () => {
+    const doc = makeDoc();
+    (doc.annotations[0] as {points: unknown[]}).points = [{x: 1, y: 'a'}];
+    await expect(importProject(buildProjectBlob(doc))).rejects.toThrow('Contenuto non valido');
+  });
+
   it('rifiuta un file troncato', async () => {
     const blob = buildProjectBlob(makeDoc());
     await expect(importProject(blob.slice(0, 20))).rejects.toThrow();

@@ -1,30 +1,23 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import katex from 'katex';
+import { useKatex } from '../utils/katexLoader';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type {
   AnnotationItem,
-  CircleShapeAnnotation,
-  EllipseShapeAnnotation,
   EraserMode,
   ImageAnnotation,
   InteractionMode,
   LatexAnnotation,
   LessonPage,
-  LineShapeAnnotation,
   Point,
-  RectShapeAnnotation,
   StrokeAnnotation,
   ToolType,
 } from '../types/lesson';
 import {
-  computeConvexHull,
   detectScribbleGesture,
   erasePartialAnnotation,
-  expandPolygon,
-  getAnnotationBounds,
-  getCombinedBounds,
   hitTestAnnotation,
   isAnnotationSelectedByLasso,
+  isHighlighterAnnotation,
   isPointInPolygon,
   isShapeAnnotation,
   pathLength,
@@ -35,6 +28,10 @@ import {
   translateAnnotation,
   uid,
 } from '../utils/geometry';
+import { HighlighterShapeSvg } from './HighlighterShapeSvg';
+import { PageTemplateBackground } from './PageTemplateBackground';
+import { SelectionHandlesLayer } from './SelectionHandlesLayer';
+import type { DragHandleState } from './canvasTypes';
 
 interface PdfPageCanvasProps {
   page: LessonPage;
@@ -65,28 +62,6 @@ interface PdfPageCanvasProps {
   onStylusDetected?: () => void;
 }
 
-type BoxResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
-
-type DragHandleState =
-  | {
-      kind: 'move_group';
-      startX: number;
-      startY: number;
-      initialItems: AnnotationItem[];
-      initialLasso: Point[] | null;
-    }
-  | {
-      kind: 'scale_group';
-      handle: BoxResizeHandle;
-      initialBox: { minX: number; minY: number; maxX: number; maxY: number };
-      initialItems: AnnotationItem[];
-      initialLasso: Point[] | null;
-    }
-  | { kind: 'line_p1' | 'line_p2'; initial: LineShapeAnnotation }
-  | { kind: 'circle_r'; initial: CircleShapeAnnotation }
-  | { kind: 'ellipse_rx' | 'ellipse_ry' | 'ellipse_corner' | 'ellipse_rotate'; initial: EllipseShapeAnnotation }
-  | { kind: 'rect_w' | 'rect_h' | 'rect_corner' | 'rect_rotate'; initial: RectShapeAnnotation };
-
 export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
   page,
   pdfDocProxy,
@@ -115,6 +90,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
   onEditLatex,
   onStylusDetected,
 }) => {
+  const katex = useKatex();
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -758,17 +734,19 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
       }
     }
 
-    // 3. Pen with Geometric Shape Recognition (Lines, Circles, Ellipses)
-    if (tool === 'pen' && shapeRecognitionEnabled) {
+    // 3. Pen or highlighter with Geometric Shape Recognition (Lines, Circles, Ellipses, Rectangles)
+    if ((tool === 'pen' || tool === 'highlighter') && shapeRecognitionEnabled) {
       const recognized = recognizeGeometricShape(pts);
       if (recognized) {
+        const marker = tool === 'highlighter';
         const base = {
           id: uid('shape'),
           pageIndex: page.index,
-          color: penColor,
-          width: penWidth,
+          color: marker ? highlighterColor : penColor,
+          width: marker ? highlighterWidth : penWidth,
           createdAt: Date.now(),
           originalPoints: pts,
+          ...(marker ? { highlighter: true } : {}),
         };
         if (recognized.kind === 'line') {
           onCommitAnnotation(
@@ -846,12 +824,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
     containerRef.current?.setPointerCapture(e.pointerId);
   };
 
-  const highlighters = annotations.filter(
-    (a): a is StrokeAnnotation => a.kind === 'stroke' && a.isHighlighter
-  );
-  const foregroundAnns = annotations.filter(
-    (a) => !(a.kind === 'stroke' && a.isHighlighter)
-  );
+  const highlighters = annotations.filter(isHighlighterAnnotation);
+  const foregroundAnns = annotations.filter((a) => !isHighlighterAnnotation(a));
   const imageAnns = annotations.filter((a): a is ImageAnnotation => a.kind === 'image');
   const latexAnns = annotations.filter((a): a is LatexAnnotation => a.kind === 'latex');
 
@@ -867,109 +841,6 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
         return;
       }
     }
-  };
-
-  const renderTemplateSvg = () => {
-    if (page.template === 'pdf' || page.template === 'blank') return null;
-
-    if (page.template === 'lined') {
-      const lines: number[] = [];
-      for (let y = 84; y < page.height - 40; y += 28) lines.push(y);
-      return (
-        <svg
-          className="pointer-events-none absolute inset-0 h-full w-full"
-          viewBox={`0 0 ${page.width} ${page.height}`}
-        >
-          <line x1={72} y1={0} x2={72} y2={page.height} stroke="#F5B7B1" strokeWidth={1.1} />
-          {lines.map((y) => (
-            <line key={y} x1={0} y1={y} x2={page.width} y2={y} stroke="#DCE3EE" strokeWidth={0.8} />
-          ))}
-        </svg>
-      );
-    }
-
-    if (page.template === 'grid5mm') {
-      const step = page.width / 42; // 210mm A4 / 5mm = 42 quadretti esatti (18.9px)
-      const patternId = `grid5mm_${page.index}`;
-      return (
-        <svg
-          className="pointer-events-none absolute inset-0 h-full w-full"
-          viewBox={`0 0 ${page.width} ${page.height}`}
-        >
-          <defs>
-            <pattern id={patternId} width={step} height={step} patternUnits="userSpaceOnUse">
-              <path
-                d={`M ${step} 0 L 0 0 0 ${step}`}
-                fill="none"
-                stroke="#CBD5E1"
-                strokeWidth={0.75}
-              />
-            </pattern>
-          </defs>
-          <rect width={page.width} height={page.height} fill={`url(#${patternId})`} />
-        </svg>
-      );
-    }
-
-    if (page.template === 'millimeter') {
-      const step1mm = page.width / 210; // 1 mm (~3.78px)
-      const step5mm = step1mm * 5;
-      const step10mm = step1mm * 10;
-      const p1 = `mm1_${page.index}`;
-      const p5 = `mm5_${page.index}`;
-      const p10 = `mm10_${page.index}`;
-      return (
-        <svg
-          className="pointer-events-none absolute inset-0 h-full w-full"
-          viewBox={`0 0 ${page.width} ${page.height}`}
-        >
-          <defs>
-            <pattern id={p1} width={step1mm} height={step1mm} patternUnits="userSpaceOnUse">
-              <path d={`M ${step1mm} 0 L 0 0 0 ${step1mm}`} fill="none" stroke="#EDF2F7" strokeWidth={0.45} />
-            </pattern>
-            <pattern id={p5} width={step5mm} height={step5mm} patternUnits="userSpaceOnUse">
-              <path d={`M ${step5mm} 0 L 0 0 0 ${step5mm}`} fill="none" stroke="#D5DFEB" strokeWidth={0.65} />
-            </pattern>
-            <pattern id={p10} width={step10mm} height={step10mm} patternUnits="userSpaceOnUse">
-              <path d={`M ${step10mm} 0 L 0 0 0 ${step10mm}`} fill="none" stroke="#B6C4D6" strokeWidth={0.95} />
-            </pattern>
-          </defs>
-          <rect width={page.width} height={page.height} fill={`url(#${p1})`} />
-          <rect width={page.width} height={page.height} fill={`url(#${p5})`} />
-          <rect width={page.width} height={page.height} fill={`url(#${p10})`} />
-        </svg>
-      );
-    }
-
-    if (page.template === 'cartesian') {
-      const cx = page.width / 2;
-      const cy = page.height / 2;
-      const patternId = `cart_${page.index}`;
-      return (
-        <svg
-          className="pointer-events-none absolute inset-0 h-full w-full"
-          viewBox={`0 0 ${page.width} ${page.height}`}
-        >
-          <defs>
-            <pattern id={patternId} width={20} height={20} patternUnits="userSpaceOnUse">
-              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#E8EEF6" strokeWidth={0.75} />
-            </pattern>
-          </defs>
-          <rect width={page.width} height={page.height} fill={`url(#${patternId})`} />
-          {/* X axis */}
-          <line x1={28} y1={cy} x2={page.width - 28} y2={cy} stroke="#475569" strokeWidth={1.5} />
-          <polygon points={`${page.width - 24},${cy} ${page.width - 34},${cy - 4} ${page.width - 34},${cy + 4}`} fill="#475569" />
-          <text x={page.width - 36} y={cy - 10} fontSize={13} fill="#475569" fontStyle="italic" fontFamily="serif">x</text>
-          {/* Y axis */}
-          <line x1={cx} y1={page.height - 28} x2={cx} y2={28} stroke="#475569" strokeWidth={1.5} />
-          <polygon points={`${cx},24 ${cx - 4},34 ${cx + 4},34`} fill="#475569" />
-          <text x={cx + 10} y={36} fontSize={13} fill="#475569" fontStyle="italic" fontFamily="serif">y</text>
-          <text x={cx - 14} y={cy + 15} fontSize={12} fill="#64748B" fontStyle="italic" fontFamily="serif">O</text>
-        </svg>
-      );
-    }
-
-    return null;
   };
 
   return (
@@ -1008,7 +879,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
       )}
 
       {/* Underlying Math Paper Template */}
-      {isNearViewport && renderTemplateSvg()}
+      {isNearViewport && <PageTemplateBackground page={page} />}
 
       {/* Header on Page 1 of Generated Docs */}
       {isFirstGeneratedPage && (
@@ -1063,7 +934,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
                 opacity: scribbleDeleteIds.has(lx.id) ? 0.45 : 1,
               }}
               dangerouslySetInnerHTML={{
-                __html: katex.renderToString(lx.latex, {
+                __html: !katex ? '' : katex.renderToString(lx.latex, {
                 trust: false,
                 maxExpand: 1000,
                 maxSize: 20,
@@ -1085,18 +956,27 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
         >
         {/* Pastel Highlighters Layer (Multiply blend underneath ink) */}
         <g style={{ mixBlendMode: 'multiply' }}>
-          {highlighters.map((hl) => (
-            <path
-              key={hl.id}
-              d={pointsToSmoothSvgPath(hl.points)}
-              fill="none"
-              stroke={scribbleDeleteIds.has(hl.id) ? '#FCA5A5' : hl.color}
-              strokeWidth={hl.width}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={scribbleDeleteIds.has(hl.id) ? 0.8 : 0.45}
-            />
-          ))}
+          {highlighters.map((hl) => {
+            const marked = scribbleDeleteIds.has(hl.id);
+            if (hl.kind === 'stroke') {
+              return (
+                <path
+                  key={hl.id}
+                  d={pointsToSmoothSvgPath(hl.points)}
+                  fill="none"
+                  stroke={marked ? '#FCA5A5' : hl.color}
+                  strokeWidth={hl.width}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity={marked ? 0.8 : 0.45}
+                />
+              );
+            }
+            if (hl.kind === 'latex' || hl.kind === 'image') return null;
+            return (
+              <HighlighterShapeSvg key={hl.id} ann={hl} color={marked ? '#FCA5A5' : undefined} opacity={marked ? 0.8 : 0.45} />
+            );
+          })}
         </g>
 
         {/* Foreground Ink & Recognized Geometric Shapes */}
@@ -1216,697 +1096,15 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
 
       {/* Interactive Selection & Geometric Resize Handles Layer (Strictly follows actual shape / lasso, never a rectangle box) */}
       {canWrite && selectedAnns.length > 0 && (
-        <svg
-          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-          viewBox={`0 0 ${page.width} ${page.height}`}
-        >
-          {/* Single Line Selection */}
-          {selectedAnn && selectedAnn.kind === 'line' && !activeLassoPts && (() => {
-            const mx = (selectedAnn.x1 + selectedAnn.x2) / 2;
-            const my = (selectedAnn.y1 + selectedAnn.y2) / 2;
-            const lenPx = Math.round(Math.hypot(selectedAnn.x2 - selectedAnn.x1, selectedAnn.y2 - selectedAnn.y1));
-            const angleDeg = (((Math.atan2(selectedAnn.y2 - selectedAnn.y1, selectedAnn.x2 - selectedAnn.x1) * 180) / Math.PI) % 360).toFixed(1);
-            return (
-              <g>
-                <line
-                  x1={selectedAnn.x1}
-                  y1={selectedAnn.y1}
-                  x2={selectedAnn.x2}
-                  y2={selectedAnn.y2}
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  strokeDasharray="6 4"
-                />
-                {/* Center move handle */}
-                <circle
-                  cx={mx}
-                  cy={my}
-                  r={6}
-                  fill="#FFFFFF"
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) =>
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: mx,
-                      startY: my,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    })
-                  }
-                />
-                {/* Endpoint 1 */}
-                <circle
-                  cx={selectedAnn.x1}
-                  cy={selectedAnn.y1}
-                  r={7}
-                  fill="#1D4ED8"
-                  stroke="#FFFFFF"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-grab"
-                  onPointerDown={(e) =>
-                    startHandleDrag(e, { kind: 'line_p1', initial: selectedAnn })
-                  }
-                />
-                {/* Endpoint 2 */}
-                <circle
-                  cx={selectedAnn.x2}
-                  cy={selectedAnn.y2}
-                  r={7}
-                  fill="#1D4ED8"
-                  stroke="#FFFFFF"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-grab"
-                  onPointerDown={(e) =>
-                    startHandleDrag(e, { kind: 'line_p2', initial: selectedAnn })
-                  }
-                />
-                <g transform={`translate(${mx}, ${Math.min(selectedAnn.y1, selectedAnn.y2) - 16})`}>
-                  <rect x={-52} y={-12} width={104} height={20} rx={4} fill="#0F172A" opacity={0.86} />
-                  <text
-                    x={0}
-                    y={2}
-                    textAnchor="middle"
-                    fill="#FFFFFF"
-                    fontSize={10}
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    L:{lenPx} · {angleDeg}°
-                  </text>
-                </g>
-              </g>
-            );
-          })()}
-
-          {/* Single Circle Selection (Dashed circle contour — NO rectangle!) */}
-          {selectedAnn && selectedAnn.kind === 'circle' && !activeLassoPts && (() => {
-            const { cx, cy, r } = selectedAnn;
-            const cardinalPts = [
-              { x: cx + r, y: cy, cursor: 'ew-resize' },
-              { x: cx - r, y: cy, cursor: 'ew-resize' },
-              { x: cx, y: cy + r, cursor: 'ns-resize' },
-              { x: cx, y: cy - r, cursor: 'ns-resize' },
-            ];
-            return (
-              <g>
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={r + 5}
-                  fill="rgba(29, 78, 216, 0.04)"
-                  stroke="#1D4ED8"
-                  strokeWidth={1.6}
-                  strokeDasharray="6 4"
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) => {
-                    const p = toPageCoords(e.clientX, e.clientY);
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: p.x,
-                      startY: p.y,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    });
-                  }}
-                />
-                {/* Move handle at center */}
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={6}
-                  fill="#FFFFFF"
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) =>
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: cx,
-                      startY: cy,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    })
-                  }
-                />
-                {cardinalPts.map((hp, i) => (
-                  <circle
-                    key={i}
-                    cx={hp.x}
-                    cy={hp.y}
-                    r={5.5}
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.75}
-                    style={{ cursor: hp.cursor }}
-                    className="pointer-events-auto"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, { kind: 'circle_r', initial: selectedAnn })
-                    }
-                  />
-                ))}
-                <g transform={`translate(${cx}, ${cy - r - 18})`}>
-                  <rect x={-38} y={-12} width={76} height={20} rx={4} fill="#0F172A" opacity={0.86} />
-                  <text
-                    x={0}
-                    y={2}
-                    textAnchor="middle"
-                    fill="#FFFFFF"
-                    fontSize={10}
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    r = {Math.round(r)} px
-                  </text>
-                </g>
-              </g>
-            );
-          })()}
-
-          {/* Single Ellipse Selection (Dashed ellipse contour — NO rectangle!) */}
-          {selectedAnn && selectedAnn.kind === 'ellipse' && !activeLassoPts && (() => {
-            const { cx, cy, rx, ry, rotation } = selectedAnn;
-            const rotDeg = (rotation * 180) / Math.PI;
-            return (
-              <g transform={`rotate(${rotDeg} ${cx} ${cy})`}>
-                <ellipse
-                  cx={cx}
-                  cy={cy}
-                  rx={rx + 5}
-                  ry={ry + 5}
-                  fill="rgba(29, 78, 216, 0.04)"
-                  stroke="#1D4ED8"
-                  strokeWidth={1.6}
-                  strokeDasharray="6 4"
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) => {
-                    const p = toPageCoords(e.clientX, e.clientY);
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: p.x,
-                      startY: p.y,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    });
-                  }}
-                />
-                {/* Rotation stem */}
-                <line x1={cx} y1={cy - ry - 5} x2={cx} y2={cy - ry - 24} stroke="#1D4ED8" strokeWidth={1.5} strokeDasharray="3 3" />
-                <circle
-                  cx={cx}
-                  cy={cy - ry - 26}
-                  r={6}
-                  fill="#FFFFFF"
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-grab"
-                  onPointerDown={(e) =>
-                    startHandleDrag(e, { kind: 'ellipse_rotate', initial: selectedAnn })
-                  }
-                />
-                {/* Center move handle */}
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={6}
-                  fill="#FFFFFF"
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) => {
-                    const p = toPageCoords(e.clientX, e.clientY);
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: p.x,
-                      startY: p.y,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    });
-                  }}
-                />
-                {/* Horizontal rx handles */}
-                {[cx - rx, cx + rx].map((hx, idx) => (
-                  <circle
-                    key={`rx_${idx}`}
-                    cx={hx}
-                    cy={cy}
-                    r={5.5}
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.75}
-                    className="pointer-events-auto cursor-ew-resize"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, { kind: 'ellipse_rx', initial: selectedAnn })
-                    }
-                  />
-                ))}
-                {/* Vertical ry handles */}
-                {[cy - ry, cy + ry].map((hy, idx) => (
-                  <circle
-                    key={`ry_${idx}`}
-                    cx={cx}
-                    cy={hy}
-                    r={5.5}
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.75}
-                    className="pointer-events-auto cursor-ns-resize"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, { kind: 'ellipse_ry', initial: selectedAnn })
-                    }
-                  />
-                ))}
-                <g transform={`translate(${cx}, ${cy + ry + 18})`}>
-                  <rect x={-48} y={-10} width={96} height={19} rx={4} fill="#0F172A" opacity={0.86} />
-                  <text
-                    x={0}
-                    y={3}
-                    textAnchor="middle"
-                    fill="#FFFFFF"
-                    fontSize={10}
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    a:{Math.round(rx)} · b:{Math.round(ry)}
-                  </text>
-                </g>
-              </g>
-            );
-          })()}
-
-          {/* Single Rectangle Selection */}
-          {selectedAnn && selectedAnn.kind === 'rect' && !activeLassoPts && (() => {
-            const { cx, cy, w, h, rotation } = selectedAnn;
-            const rotDeg = (rotation * 180) / Math.PI;
-            const hw = w / 2;
-            const hh = h / 2;
-            return (
-              <g transform={`rotate(${rotDeg} ${cx} ${cy})`}>
-                <rect
-                  x={cx - hw - 4}
-                  y={cy - hh - 4}
-                  width={w + 8}
-                  height={h + 8}
-                  fill="rgba(29, 78, 216, 0.04)"
-                  stroke="#1D4ED8"
-                  strokeWidth={1.6}
-                  strokeDasharray="6 4"
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) => {
-                    const p = toPageCoords(e.clientX, e.clientY);
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: p.x,
-                      startY: p.y,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    });
-                  }}
-                />
-                {/* Rotation stem */}
-                <line x1={cx} y1={cy - hh - 4} x2={cx} y2={cy - hh - 23} stroke="#1D4ED8" strokeWidth={1.5} strokeDasharray="3 3" />
-                <circle
-                  cx={cx}
-                  cy={cy - hh - 25}
-                  r={6}
-                  fill="#FFFFFF"
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-grab"
-                  onPointerDown={(e) =>
-                    startHandleDrag(e, { kind: 'rect_rotate', initial: selectedAnn })
-                  }
-                />
-                {/* Center move handle */}
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={6}
-                  fill="#FFFFFF"
-                  stroke="#1D4ED8"
-                  strokeWidth={2}
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) => {
-                    const p = toPageCoords(e.clientX, e.clientY);
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: p.x,
-                      startY: p.y,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    });
-                  }}
-                />
-                {/* Edge width handles */}
-                {[cx - hw, cx + hw].map((hx, idx) => (
-                  <circle
-                    key={`rw_${idx}`}
-                    cx={hx}
-                    cy={cy}
-                    r={5.5}
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.75}
-                    className="pointer-events-auto cursor-ew-resize"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, { kind: 'rect_w', initial: selectedAnn })
-                    }
-                  />
-                ))}
-                {/* Edge height handles */}
-                {[cy - hh, cy + hh].map((hy, idx) => (
-                  <circle
-                    key={`rh_${idx}`}
-                    cx={cx}
-                    cy={hy}
-                    r={5.5}
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.75}
-                    className="pointer-events-auto cursor-ns-resize"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, { kind: 'rect_h', initial: selectedAnn })
-                    }
-                  />
-                ))}
-                {/* Corner handles */}
-                {[
-                  { x: cx - hw, y: cy - hh },
-                  { x: cx + hw, y: cy - hh },
-                  { x: cx - hw, y: cy + hh },
-                  { x: cx + hw, y: cy + hh },
-                ].map((cp, idx) => (
-                  <circle
-                    key={`rc_${idx}`}
-                    cx={cp.x}
-                    cy={cp.y}
-                    r={5}
-                    fill="#FFFFFF"
-                    stroke="#1D4ED8"
-                    strokeWidth={2}
-                    className="pointer-events-auto cursor-nwse-resize"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, { kind: 'rect_corner', initial: selectedAnn })
-                    }
-                  />
-                ))}
-                <g transform={`translate(${cx}, ${cy + hh + 18})`}>
-                  <rect x={-48} y={-10} width={96} height={19} rx={4} fill="#0F172A" opacity={0.86} />
-                  <text
-                    x={0}
-                    y={3}
-                    textAnchor="middle"
-                    fill="#FFFFFF"
-                    fontSize={10}
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    {Math.round(w)} × {Math.round(h)}
-                  </text>
-                </g>
-              </g>
-            );
-          })()}
-
-          {/* Single LaTeX or Image Selection */}
-          {selectedAnn && (selectedAnn.kind === 'latex' || selectedAnn.kind === 'image') && !activeLassoPts && (() => {
-            const box = getAnnotationBounds(selectedAnn);
-            const w = box.maxX - box.minX;
-            const h = box.maxY - box.minY;
-            const corners: { id: BoxResizeHandle; x: number; y: number; cursor: string }[] = [
-              { id: 'nw', x: box.minX - 4, y: box.minY - 4, cursor: 'nwse-resize' },
-              { id: 'ne', x: box.maxX + 4, y: box.minY - 4, cursor: 'nesw-resize' },
-              { id: 'se', x: box.maxX + 4, y: box.maxY + 4, cursor: 'nwse-resize' },
-              { id: 'sw', x: box.minX - 4, y: box.maxY + 4, cursor: 'nesw-resize' },
-            ];
-            return (
-              <g>
-                <rect
-                  x={box.minX - 4}
-                  y={box.minY - 4}
-                  width={w + 8}
-                  height={h + 8}
-                  fill="rgba(29, 78, 216, 0.04)"
-                  stroke="#1D4ED8"
-                  strokeWidth={1.6}
-                  strokeDasharray="6 4"
-                  className="pointer-events-auto cursor-move"
-                  onPointerDown={(e) => {
-                    const p = toPageCoords(e.clientX, e.clientY);
-                    startHandleDrag(e, {
-                      kind: 'move_group',
-                      startX: p.x,
-                      startY: p.y,
-                      initialItems: [selectedAnn],
-                      initialLasso: null,
-                    });
-                  }}
-                />
-                {corners.map((hp) => (
-                  <circle
-                    key={hp.id}
-                    cx={hp.x}
-                    cy={hp.y}
-                    r={5.5}
-                    fill="#FFFFFF"
-                    stroke="#1D4ED8"
-                    strokeWidth={2}
-                    style={{ cursor: hp.cursor }}
-                    className="pointer-events-auto"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, {
-                        kind: 'scale_group',
-                        handle: hp.id,
-                        initialBox: box,
-                        initialItems: [selectedAnn],
-                        initialLasso: null,
-                      })
-                    }
-                  />
-                ))}
-                {selectedAnn.kind === 'latex' && onEditLatex && (
-                  <g
-                    transform={`translate(${box.cx}, ${Math.max(20, box.minY - 18)})`}
-                    className="pointer-events-auto cursor-pointer"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onEditLatex(selectedAnn);
-                    }}
-                  >
-                    <rect x={-52} y={-11} width={104} height={21} rx={4} fill="#1D4ED8" />
-                    <text
-                      x={0}
-                      y={3}
-                      textAnchor="middle"
-                      fill="#FFFFFF"
-                      fontSize={10}
-                      fontWeight={600}
-                    >
-                      Modifica LaTeX
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })()}
-
-          {/* Any Freehand Stroke OR Lasso Selection: Preserves freeform dashed lasso OR true stroke convex hull/contour (NO rectangle!) */}
-          {(activeLassoPts || selectedAnns.length > 1 || (selectedAnn && selectedAnn.kind === 'stroke')) && (() => {
-            const box = getCombinedBounds(selectedAnns);
-            const mx = (box.minX + box.maxX) / 2;
-            const my = (box.minY + box.maxY) / 2;
-            const pad = 6;
-            const hullPts =
-              !activeLassoPts && selectedAnn && selectedAnn.kind === 'stroke'
-                ? expandPolygon(computeConvexHull(selectedAnn.points), 7)
-                : null;
-
-            const cardinalHandles: { id: BoxResizeHandle; x: number; y: number; cursor: string }[] = [
-              { id: 'n', x: mx, y: box.minY - pad, cursor: 'ns-resize' },
-              { id: 'e', x: box.maxX + pad, y: my, cursor: 'ew-resize' },
-              { id: 's', x: mx, y: box.maxY + pad, cursor: 'ns-resize' },
-              { id: 'w', x: box.minX - pad, y: my, cursor: 'ew-resize' },
-            ];
-
-            return (
-              <g>
-                {/* Dashed highlight directly on every selected item's actual shape */}
-                {selectedAnns.map((item) => {
-                  if (item.kind === 'stroke') {
-                    return (
-                      <path
-                        key={`sel_${item.id}`}
-                        d={pointsToSmoothSvgPath(item.points)}
-                        fill="none"
-                        stroke="#1D4ED8"
-                        strokeWidth={item.width + 6}
-                        strokeDasharray="6 4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        opacity={0.35}
-                      />
-                    );
-                  }
-                  if (item.kind === 'line') {
-                    return (
-                      <line
-                        key={`sel_${item.id}`}
-                        x1={item.x1}
-                        y1={item.y1}
-                        x2={item.x2}
-                        y2={item.y2}
-                        stroke="#1D4ED8"
-                        strokeWidth={item.width + 5}
-                        strokeDasharray="6 4"
-                        opacity={0.45}
-                      />
-                    );
-                  }
-                  if (item.kind === 'circle') {
-                    return (
-                      <circle
-                        key={`sel_${item.id}`}
-                        cx={item.cx}
-                        cy={item.cy}
-                        r={item.r + 4}
-                        fill="none"
-                        stroke="#1D4ED8"
-                        strokeWidth={1.6}
-                        strokeDasharray="6 4"
-                      />
-                    );
-                  }
-                  if (item.kind === 'rect') {
-                    return (
-                      <rect
-                        key={`sel_${item.id}`}
-                        x={item.cx - item.w / 2 - 4}
-                        y={item.cy - item.h / 2 - 4}
-                        width={item.w + 8}
-                        height={item.h + 8}
-                        transform={`rotate(${(item.rotation * 180) / Math.PI} ${item.cx} ${item.cy})`}
-                        fill="none"
-                        stroke="#1D4ED8"
-                        strokeWidth={1.6}
-                        strokeDasharray="6 4"
-                      />
-                    );
-                  }
-                  if (item.kind === 'latex') {
-                    return (
-                      <rect
-                        key={`sel_${item.id}`}
-                        x={item.x - 4}
-                        y={item.y - 4}
-                        width={item.boxW + 8}
-                        height={item.boxH + 8}
-                        fill="none"
-                        stroke="#1D4ED8"
-                        strokeWidth={1.6}
-                        strokeDasharray="6 4"
-                      />
-                    );
-                  }
-                  if (item.kind === 'image') {
-                    return (
-                      <rect
-                        key={`sel_${item.id}`}
-                        x={item.x - 4}
-                        y={item.y - 4}
-                        width={item.w + 8}
-                        height={item.h + 8}
-                        fill="none"
-                        stroke="#1D4ED8"
-                        strokeWidth={1.6}
-                        strokeDasharray="6 4"
-                      />
-                    );
-                  }
-                  return (
-                    <ellipse
-                      key={`sel_${item.id}`}
-                      cx={item.cx}
-                      cy={item.cy}
-                      rx={item.rx + 4}
-                      ry={item.ry + 4}
-                      transform={`rotate(${(item.rotation * 180) / Math.PI} ${item.cx} ${item.cy})`}
-                      fill="none"
-                      stroke="#1D4ED8"
-                      strokeWidth={1.6}
-                      strokeDasharray="6 4"
-                    />
-                  );
-                })}
-
-                {/* Freeform dashed lasso contour OR convex hull contour (never a rectangle!) */}
-                {activeLassoPts && activeLassoPts.length >= 3 ? (
-                  <path
-                    d={`${pointsToSmoothSvgPath(activeLassoPts)} Z`}
-                    fill="rgba(29, 78, 216, 0.06)"
-                    stroke="#1D4ED8"
-                    strokeWidth={1.7}
-                    strokeDasharray="6 4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="pointer-events-auto cursor-move"
-                    onPointerDown={(e) => {
-                      const p = toPageCoords(e.clientX, e.clientY);
-                      startHandleDrag(e, {
-                        kind: 'move_group',
-                        startX: p.x,
-                        startY: p.y,
-                        initialItems: selectedAnns,
-                        initialLasso: activeLassoPts,
-                      });
-                    }}
-                  />
-                ) : hullPts && hullPts.length >= 3 ? (
-                  <polygon
-                    points={hullPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
-                    fill="rgba(29, 78, 216, 0.05)"
-                    stroke="#1D4ED8"
-                    strokeWidth={1.5}
-                    strokeDasharray="6 4"
-                    strokeLinejoin="round"
-                    className="pointer-events-auto cursor-move"
-                    onPointerDown={(e) => {
-                      const p = toPageCoords(e.clientX, e.clientY);
-                      startHandleDrag(e, {
-                        kind: 'move_group',
-                        startX: p.x,
-                        startY: p.y,
-                        initialItems: selectedAnns,
-                        initialLasso: null,
-                      });
-                    }}
-                  />
-                ) : null}
-
-                {/* Subtle circular scale handles at cardinal extrema (no rectangular frame!) */}
-                {cardinalHandles.map((h) => (
-                  <circle
-                    key={h.id}
-                    cx={h.x}
-                    cy={h.y}
-                    r={5}
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth={1.75}
-                    style={{ cursor: h.cursor }}
-                    className="pointer-events-auto"
-                    onPointerDown={(e) =>
-                      startHandleDrag(e, {
-                        kind: 'scale_group',
-                        handle: h.id,
-                        initialBox: box,
-                        initialItems: selectedAnns,
-                        initialLasso: activeLassoPts,
-                      })
-                    }
-                  />
-                ))}
-              </g>
-            );
-          })()}
-        </svg>
+        <SelectionHandlesLayer
+          page={page}
+          selectedAnns={selectedAnns}
+          selectedAnn={selectedAnn}
+          activeLassoPts={activeLassoPts}
+          startHandleDrag={startHandleDrag}
+          toPageCoords={toPageCoords}
+          onEditLatex={onEditLatex}
+        />
       )}
 
       {/* Eraser Cursor Ring */}

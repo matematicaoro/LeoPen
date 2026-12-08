@@ -29,3 +29,11 @@ Parsing TypeScript/TSX senza errori sintattici. Ricerca statica dei riferimenti 
 - Eventi penna coalescenti quando disponibili; contatti aggiuntivi non annullano il tratto attivo. Rimossa la ricarica automatica al cambio del service worker.
 - Limiti: archivio storico ancora a snapshot, immagini ancora data URL, nessuna garanzia di recupero del tratto in corso. Non implementati strumenti geometrici aggiuntivi, grafici, tendina, undo a patch o test di durata. Validazione import di base, non completa. Evitare più schede contemporanee. Esportare regolarmente .leopen su disco.
 - Verifica: transpilation sintattica TypeScript; build e test browser non eseguiti (registro npm non raggiungibile, EAI_AGAIN). Prima dell'uso in aula verificare apertura PDF, annotazioni, riavvio, import/export, gomma e proiezione per 120 minuti sul dispositivo reale.
+
+
+## Struttura del codice
+- `src/App.tsx`: compone l'interfaccia e chiama `useAppController`.
+- `src/hooks/useAppController.ts`: compone gli hook per argomento in `src/hooks/app/` (stato, salvataggio, modifica annotazioni, documenti, inserimento, esportazione, navigazione, ricerca). L'ordine delle chiamate è importante per React: non cambiarlo.
+- `src/components/app/`: parti dell'interfaccia (`AppHeader`, `WorkspaceToolbar`, `MainStage`, ...) e relative sottocartelle. Leggono dal controller solo ciò che usano.
+- `src/utils/`: logica senza interfaccia (geometria, archivio locale, immagini, validazione, esportazione, backup).
+- `tests/`: test unitari (Vitest); `tests/e2e/`: test nel browser (Playwright, `npm run test:e2e`).

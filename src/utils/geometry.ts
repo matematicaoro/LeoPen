@@ -786,7 +786,7 @@ export function erasePartialAnnotation(
     points: pts,
     color: ann.color,
     width: ann.width,
-    isHighlighter: false,
+    isHighlighter: ann.highlighter === true,
     createdAt: ann.createdAt,
   }));
 
@@ -1287,6 +1287,13 @@ export function getRectCorners(rect: Pick<RectShapeAnnotation, 'cx' | 'cy' | 'w'
     x: rect.cx + lx * cosR - ly * sinR,
     y: rect.cy + lx * sinR + ly * cosR,
   }));
+}
+
+/** Vero per i tratti a mano libera con l'evidenziatore e per le forme riconosciute tracciate con l'evidenziatore. */
+export function isHighlighterAnnotation(ann: AnnotationItem): boolean {
+  if (ann.kind === 'stroke') return ann.isHighlighter;
+  if (ann.kind === 'latex' || ann.kind === 'image') return false;
+  return ann.highlighter === true;
 }
 
 export function isShapeAnnotation(

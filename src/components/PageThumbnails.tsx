@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Bookmark, Plus, Trash2 } from 'lucide-react';
 import type { AnnotationItem, LessonPage, StrokeAnnotation } from '../types/lesson';
-import { isShapeAnnotation, pointsToPressureSvgPath, pointsToSmoothSvgPath } from '../utils/geometry';
+import { isHighlighterAnnotation, isShapeAnnotation, pointsToPressureSvgPath, pointsToSmoothSvgPath } from '../utils/geometry';
+import { HighlighterShapeSvg } from './HighlighterShapeSvg';
 
 const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
 
@@ -113,12 +114,8 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(({
     };
   }, [pdfDocProxy, page.template, page.index, page.pdfPageNumber, size, isNearView]);
 
-  const highlighters = annotations.filter(
-    (a): a is StrokeAnnotation => a.kind === 'stroke' && a.isHighlighter
-  );
-  const foreground = annotations.filter(
-    (a) => !(a.kind === 'stroke' && a.isHighlighter)
-  );
+  const highlighters = annotations.filter(isHighlighterAnnotation);
+  const foreground = annotations.filter((a) => !isHighlighterAnnotation(a));
   const shapeCount = annotations.filter(isShapeAnnotation).length;
   const isBookmarked = Boolean(page.bookmarkTitle);
 
@@ -175,18 +172,24 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(({
       viewBox={`0 0 ${page.width} ${page.height}`}
     >
       <g style={{ mixBlendMode: 'multiply' }}>
-        {highlighters.map((hl) => (
-          <path
-            key={hl.id}
-            d={pointsToSmoothSvgPath(hl.points)}
-            fill="none"
-            stroke={hl.color}
-            strokeWidth={hl.width}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity={0.45}
-          />
-        ))}
+        {highlighters.map((hl) => {
+          if (hl.kind === 'stroke') {
+            return (
+              <path
+                key={hl.id}
+                d={pointsToSmoothSvgPath(hl.points)}
+                fill="none"
+                stroke={hl.color}
+                strokeWidth={hl.width}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.45}
+              />
+            );
+          }
+          if (hl.kind === 'latex' || hl.kind === 'image') return null;
+          return <HighlighterShapeSvg key={hl.id} ann={hl} minWidth={minStrokeWidth} />;
+        })}
       </g>
       {foreground.map((ann) => {
         if (ann.kind === 'image') {
