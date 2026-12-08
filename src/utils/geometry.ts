@@ -786,7 +786,7 @@ export function erasePartialAnnotation(
     points: pts,
     color: ann.color,
     width: ann.width,
-    isHighlighter: false,
+    isHighlighter: ann.highlighter === true,
     createdAt: ann.createdAt,
   }));
 
@@ -1082,41 +1082,44 @@ export function scaleAnnotationInBox(
   const mapX = (x: number) => newBox.minX + (x - oldBox.minX) * sx;
   const mapY = (y: number) => newBox.minY + (y - oldBox.minY) * sy;
 
+  const mapOriginal = <T extends { originalPoints?: Point[] }>(a: T): T =>
+    a.originalPoints ? { ...a, originalPoints: a.originalPoints.map((p) => ({ ...p, x: mapX(p.x), y: mapY(p.y) })) } : a;
+
   if (ann.kind === 'line') {
-    return {
+    return mapOriginal({
       ...ann,
       x1: mapX(ann.x1),
       y1: mapY(ann.y1),
       x2: mapX(ann.x2),
       y2: mapY(ann.y2),
-    };
+    });
   }
   if (ann.kind === 'circle') {
     const avgS = (sx + sy) / 2;
-    return {
+    return mapOriginal({
       ...ann,
       cx: mapX(ann.cx),
       cy: mapY(ann.cy),
       r: Math.max(6, ann.r * avgS),
-    };
+    });
   }
   if (ann.kind === 'ellipse') {
-    return {
+    return mapOriginal({
       ...ann,
       cx: mapX(ann.cx),
       cy: mapY(ann.cy),
       rx: Math.max(6, ann.rx * sx),
       ry: Math.max(6, ann.ry * sy),
-    };
+    });
   }
   if (ann.kind === 'rect') {
-    return {
+    return mapOriginal({
       ...ann,
       cx: mapX(ann.cx),
       cy: mapY(ann.cy),
       w: Math.max(12, ann.w * sx),
       h: Math.max(12, ann.h * sy),
-    };
+    });
   }
   if (ann.kind === 'latex') {
     const avgS = (sx + sy) / 2;
@@ -1208,15 +1211,21 @@ export function pointsToSmoothSvgPath(points: Point[]): string {
   return d;
 }
 
+function shiftOriginalPoints<T extends { originalPoints?: Point[] }>(ann: T, dx: number, dy: number): T {
+  if (!ann.originalPoints) return ann;
+  return { ...ann, originalPoints: ann.originalPoints.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
+}
+
+/** Sposta un elemento. Per le forme riconosciute sposta anche il tratto libero originale, così «Mantieni tratto libero» resta al suo posto. */
 export function translateAnnotation(ann: AnnotationItem, dx: number, dy: number): AnnotationItem {
   if (ann.kind === 'line') {
-    return { ...ann, x1: ann.x1 + dx, y1: ann.y1 + dy, x2: ann.x2 + dx, y2: ann.y2 + dy };
+    return shiftOriginalPoints({ ...ann, x1: ann.x1 + dx, y1: ann.y1 + dy, x2: ann.x2 + dx, y2: ann.y2 + dy }, dx, dy);
   }
   if (ann.kind === 'circle') {
-    return { ...ann, cx: ann.cx + dx, cy: ann.cy + dy };
+    return shiftOriginalPoints({ ...ann, cx: ann.cx + dx, cy: ann.cy + dy }, dx, dy);
   }
   if (ann.kind === 'ellipse' || ann.kind === 'rect') {
-    return { ...ann, cx: ann.cx + dx, cy: ann.cy + dy };
+    return shiftOriginalPoints({ ...ann, cx: ann.cx + dx, cy: ann.cy + dy }, dx, dy);
   }
   if (ann.kind === 'latex' || ann.kind === 'image') {
     return { ...ann, x: ann.x + dx, y: ann.y + dy };
@@ -1287,6 +1296,13 @@ export function getRectCorners(rect: Pick<RectShapeAnnotation, 'cx' | 'cy' | 'w'
     x: rect.cx + lx * cosR - ly * sinR,
     y: rect.cy + lx * sinR + ly * cosR,
   }));
+}
+
+/** Vero per i tratti a mano libera con l'evidenziatore e per le forme riconosciute tracciate con l'evidenziatore. */
+export function isHighlighterAnnotation(ann: AnnotationItem): boolean {
+  if (ann.kind === 'stroke') return ann.isHighlighter;
+  if (ann.kind === 'latex' || ann.kind === 'image') return false;
+  return ann.highlighter === true;
 }
 
 export function isShapeAnnotation(

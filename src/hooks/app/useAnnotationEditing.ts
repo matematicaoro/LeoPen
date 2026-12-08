@@ -1,0 +1,241 @@
+import { useCallback, useEffect, useRef } from 'react';
+import type { AnnotationItem } from '../../types/lesson';
+import { isShapeAnnotation, uid } from '../../utils/geometry';
+import { useSelectionClipboard } from '../useSelectionClipboard';
+import type { AppStateApi } from './useAppState';
+
+/** Annulla/ripeti, scorciatoie, aggiunta e modifica di tratti e forme, copia e incolla. */
+export function useAnnotationEditing(deps: AppStateApi) {
+  const {
+    activePageIndex,
+    doc,
+    docRef,
+    isProjectionMode,
+    lastRecognizedShape,
+    redoStack,
+    searchInputRef,
+    searchOpen,
+    selectedAnnotationIds,
+    setDoc,
+    setIsProjectionMode,
+    setLastRecognizedShape,
+    setRedoStack,
+    setSearchOpen,
+    setSelectedAnnotationIds,
+    setTool,
+    setUndoStack,
+    showToast,
+    undoStack,
+  } = deps;
+
+
+  // History helpers
+  const pushUndoState = useCallback((snapshotAnns: AnnotationItem[]) => {
+    setUndoStack((prev) => [...prev.slice(-39), snapshotAnns]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (!doc || undoStack.length === 0) return;
+    const prevAnns = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, doc.annotations]);
+    const nextDoc = { ...doc, annotations: prevAnns, updatedAt: Date.now() };
+    setDoc(nextDoc);
+    setSelectedAnnotationIds([]);
+
+  }, [undoStack, doc]);
+
+  const handleRedo = useCallback(() => {
+    if (!doc || redoStack.length === 0) return;
+    const nextAnns = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u, doc.annotations]);
+    const nextDoc = { ...doc, annotations: nextAnns, updatedAt: Date.now() };
+    setDoc(nextDoc);
+    setSelectedAnnotationIds([]);
+
+  }, [redoStack, doc]);
+
+  // Keyboard shortcuts (Ctrl+Z, Ctrl+F, Escape projection, Delete)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (doc && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (searchOpen) {
+          setSearchOpen(false);
+          return;
+        }
+        if (isProjectionMode) {
+          setIsProjectionMode(false);
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          }
+          return;
+        }
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (!doc) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnotationIds.length > 0) {
+        e.preventDefault();
+        const delSet = new Set(selectedAnnotationIds);
+        pushUndoState(doc.annotations);
+        setDoc((prev) =>
+          prev
+            ? {
+                ...prev,
+                annotations: prev.annotations.filter((a) => !delSet.has(a.id)),
+                updatedAt: Date.now(),
+              }
+            : prev
+        );
+
+        setSelectedAnnotationIds([]);
+        setLastRecognizedShape(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo, selectedAnnotationIds, doc, pushUndoState, searchOpen, isProjectionMode]);
+
+  // Commit new stroke or recognized shape
+  const handleCommitAnnotation = useCallback(
+    (ann: AnnotationItem, autoRecognizedLabel?: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      pushUndoState(current.annotations);
+      setDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              annotations: [...prev.annotations, ann],
+              updatedAt: Date.now(),
+            }
+          : prev
+      );
+
+
+      if (autoRecognizedLabel && isShapeAnnotation(ann) && ann.originalPoints) {
+        setSelectedAnnotationIds([ann.id]);
+        setLastRecognizedShape({
+          id: ann.id,
+          label: autoRecognizedLabel,
+          originalStroke: {
+            id: uid('stroke'),
+            kind: 'stroke',
+            pageIndex: ann.pageIndex,
+            points: ann.originalPoints,
+            color: ann.color,
+            width: ann.width,
+            isHighlighter: ann.highlighter === true,
+            createdAt: ann.createdAt,
+          },
+        });
+      } else {
+        setLastRecognizedShape(null);
+      }
+    },
+    [pushUndoState]
+  );
+
+  // Update one or more annotations during/after move or resize handle drag
+  const dragStartAnnsRef = useRef<AnnotationItem[] | null>(null);
+  const handleUpdateAnnotations = useCallback(
+    (updatedItems: AnnotationItem[], commitHistory = false) => {
+      const current = docRef.current;
+      if (!current) return;
+      if (!dragStartAnnsRef.current) {
+        dragStartAnnsRef.current = current.annotations;
+      }
+      if (commitHistory && dragStartAnnsRef.current) {
+        pushUndoState(dragStartAnnsRef.current);
+        dragStartAnnsRef.current = null;
+      }
+      const updatedMap = new Map(updatedItems.map((item) => [item.id, item]));
+      setDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              annotations: prev.annotations.map((a) => updatedMap.get(a.id) ?? a),
+              updatedAt: Date.now(),
+            }
+          : prev
+      );
+      for (const ann of updatedItems) {
+
+      }
+    },
+    [pushUndoState]
+  );
+
+  const handleBatchReplace = useCallback(
+    (removeIds: string[], addItems: AnnotationItem[], feedbackMsg?: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      pushUndoState(current.annotations);
+      const removeSet = new Set(removeIds);
+      setDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              annotations: [...prev.annotations.filter((a) => !removeSet.has(a.id)), ...addItems],
+              updatedAt: Date.now(),
+            }
+          : prev
+      );
+
+      setSelectedAnnotationIds((prev) => prev.filter((id) => !removeSet.has(id)));
+      if (feedbackMsg) showToast(feedbackMsg);
+    },
+    [pushUndoState, showToast]
+  );
+
+  const selectionClipboard = useSelectionClipboard({
+    doc,
+    selectedIds: selectedAnnotationIds,
+    activePageIndex,
+    onReplace: handleBatchReplace,
+    onSelect: setSelectedAnnotationIds,
+    notify: showToast,
+    onPasted: () => setTool('select'),
+  });
+
+  const handleRevertRecognizedShape = () => {
+    if (!lastRecognizedShape) return;
+    // La forma può essere stata spostata o ridimensionata: il tratto libero segue la sua posizione attuale.
+    const current = docRef.current?.annotations.find((a) => a.id === lastRecognizedShape.id);
+    const points =
+      current && isShapeAnnotation(current) && current.originalPoints
+        ? current.originalPoints
+        : lastRecognizedShape.originalStroke.points;
+    handleBatchReplace(
+      [lastRecognizedShape.id],
+      [{ ...lastRecognizedShape.originalStroke, points }],
+      'Tratto originale ripristinato'
+    );
+    setLastRecognizedShape(null);
+    setSelectedAnnotationIds([]);
+  };
+
+  return {
+    handleBatchReplace,
+    handleCommitAnnotation,
+    handleRedo,
+    handleRevertRecognizedShape,
+    handleUndo,
+    handleUpdateAnnotations,
+    pushUndoState,
+    selectionClipboard,
+  };
+}
+
+export type AnnotationEditingApi = ReturnType<typeof useAnnotationEditing>;
