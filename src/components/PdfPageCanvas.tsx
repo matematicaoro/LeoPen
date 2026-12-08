@@ -25,6 +25,7 @@ import {
   getCombinedBounds,
   hitTestAnnotation,
   isAnnotationSelectedByLasso,
+  isHighlighterAnnotation,
   isPointInPolygon,
   isShapeAnnotation,
   pathLength,
@@ -35,6 +36,7 @@ import {
   translateAnnotation,
   uid,
 } from '../utils/geometry';
+import { HighlighterShapeSvg } from './HighlighterShapeSvg';
 
 interface PdfPageCanvasProps {
   page: LessonPage;
@@ -758,17 +760,19 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
       }
     }
 
-    // 3. Pen with Geometric Shape Recognition (Lines, Circles, Ellipses)
-    if (tool === 'pen' && shapeRecognitionEnabled) {
+    // 3. Pen or highlighter with Geometric Shape Recognition (Lines, Circles, Ellipses, Rectangles)
+    if ((tool === 'pen' || tool === 'highlighter') && shapeRecognitionEnabled) {
       const recognized = recognizeGeometricShape(pts);
       if (recognized) {
+        const marker = tool === 'highlighter';
         const base = {
           id: uid('shape'),
           pageIndex: page.index,
-          color: penColor,
-          width: penWidth,
+          color: marker ? highlighterColor : penColor,
+          width: marker ? highlighterWidth : penWidth,
           createdAt: Date.now(),
           originalPoints: pts,
+          ...(marker ? { highlighter: true } : {}),
         };
         if (recognized.kind === 'line') {
           onCommitAnnotation(
@@ -846,12 +850,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
     containerRef.current?.setPointerCapture(e.pointerId);
   };
 
-  const highlighters = annotations.filter(
-    (a): a is StrokeAnnotation => a.kind === 'stroke' && a.isHighlighter
-  );
-  const foregroundAnns = annotations.filter(
-    (a) => !(a.kind === 'stroke' && a.isHighlighter)
-  );
+  const highlighters = annotations.filter(isHighlighterAnnotation);
+  const foregroundAnns = annotations.filter((a) => !isHighlighterAnnotation(a));
   const imageAnns = annotations.filter((a): a is ImageAnnotation => a.kind === 'image');
   const latexAnns = annotations.filter((a): a is LatexAnnotation => a.kind === 'latex');
 
@@ -1085,18 +1085,27 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
         >
         {/* Pastel Highlighters Layer (Multiply blend underneath ink) */}
         <g style={{ mixBlendMode: 'multiply' }}>
-          {highlighters.map((hl) => (
-            <path
-              key={hl.id}
-              d={pointsToSmoothSvgPath(hl.points)}
-              fill="none"
-              stroke={scribbleDeleteIds.has(hl.id) ? '#FCA5A5' : hl.color}
-              strokeWidth={hl.width}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={scribbleDeleteIds.has(hl.id) ? 0.8 : 0.45}
-            />
-          ))}
+          {highlighters.map((hl) => {
+            const marked = scribbleDeleteIds.has(hl.id);
+            if (hl.kind === 'stroke') {
+              return (
+                <path
+                  key={hl.id}
+                  d={pointsToSmoothSvgPath(hl.points)}
+                  fill="none"
+                  stroke={marked ? '#FCA5A5' : hl.color}
+                  strokeWidth={hl.width}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity={marked ? 0.8 : 0.45}
+                />
+              );
+            }
+            if (hl.kind === 'latex' || hl.kind === 'image') return null;
+            return (
+              <HighlighterShapeSvg key={hl.id} ann={hl} color={marked ? '#FCA5A5' : undefined} opacity={marked ? 0.8 : 0.45} />
+            );
+          })}
         </g>
 
         {/* Foreground Ink & Recognized Geometric Shapes */}

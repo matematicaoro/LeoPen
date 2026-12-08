@@ -15,3 +15,25 @@ Limiti: archivio ancora a record completi, undo/redo e immagini invariati, backu
 - Test Vitest (14): round-trip e validazione `.leopen`, archivio IndexedDB (salvataggio incrementale, accorpamento, snapshot, limite 15), riconoscimento forme.
 - Verificati in ambiente di prova: lint, test, build. Non verificati: browser, penna, PDF reali, offline, sessione di 120 minuti.
 - Non ancora fatto: validazione del documento di recupero al caricamento, backup automatico su file, avviso quota, blocco multi-scheda, immagini come Blob, E2E Playwright, divisione di `App.tsx`.
+
+# Leo Pen 1.3.0 — protezione dei dati
+- **Recupero validato:** il documento di sessione letto da IndexedDB viene controllato (`docValidation.ts`); le annotazioni danneggiate sono scartate e segnalate, il resto si recupera. L'import `.leopen` usa lo stesso controllo, più severo (rifiuta il file).
+- **Backup su cartella:** dal pulsante «Backup su file» si sceglie una cartella; ogni 5 minuti (e quando la scheda va in background) viene scritto un `.leopen` con due copie a rotazione e verifica della dimensione. Solo Edge/Chrome (File System Access API); dopo un riavvio il browser può chiedere di riconfermare il permesso. Promemoria dopo 30 minuti senza copie esterne.
+- **Spazio e persistenza:** avviso oltre l'80% della quota, messaggio specifico se il salvataggio fallisce per spazio esaurito, stato della persistenza nella finestra di backup.
+- **Una sola scheda:** `EditorLockGate` usa le Web Locks; una seconda scheda non parte e propone «Riprova» o «Usa questa scheda» (l'altra viene bloccata).
+- Test: 40 (validazione, backup con cartella simulata, spazio, blocco, recupero). Provato anche in Chromium reale: due schede, caricamento PDF, salvataggio, finestra backup, recupero dopo ricarica.
+- Non verificato: scrittura reale in una cartella (richiede il selettore di sistema), Edge su tablet, sessioni lunghe.
+
+# Leo Pen 1.3.1 — pulizia e test end-to-end
+- **Cache offline:** da 104 file / 12,9 MB a 73 file / 5,0 MB. Rimossi i set di icone non usati (`icon2-*`, `leo122-*`, `leo125-*`, `leo126-*`), `public/assets/aistudio/`, `src/assets/leo-pen-brand.png` e il plugin che copiava `src/assets` in `dist/` (nessun riferimento nel codice). I due loghi in `src/assets` sono ridotti a 256 px (venivano mostrati a 28–56 px; pesavano 600–700 KB ciascuno).
+- **Manifest:** la copia `manifest.webmanifest` (URL storico delle installazioni esistenti) ora è creata da `vite.config.ts`, non più da un passaggio a parte del workflow; build locale e pubblicata coincidono.
+- **Test end-to-end** (`tests/e2e`, Playwright + Chromium): blocco schede, recupero dopo la ricarica, export/import `.leopen`, finestra backup. `npm run test:e2e` in locale; nel workflow girano prima della pubblicazione e, se falliscono, il deploy si ferma e il report viene salvato come artefatto.
+
+# Leo Pen 1.4.0 — archivio più leggero, nuove funzioni, codice diviso
+- **Immagini come Blob:** nell'archivio locale ogni immagine è salvata una sola volta (indice: hash del contenuto) e condivisa da sessione, archivio e snapshot. In memoria le annotazioni non cambiano. I Blob non più usati vengono eliminati in automatico (`collectUnusedImagesLocal`).
+- **Archivio incrementale:** a ogni salvataggio si riscrivono solo le pagine cambiate; il PDF è scritto una volta; gli snapshot (max 15) contengono solo le annotazioni, non più una copia del documento e del PDF. Tutte le scritture passano da un'unica coda. I vecchi archivi restano leggibili e vengono convertiti al primo salvataggio (provato anche nel browser, passando dallo schema precedente).
+- **Copia e incolla con il lazo:** Ctrl+C / Ctrl+X / Ctrl+V e pulsanti Copia, Taglia, Incolla; si incolla sulla pagina attiva (anche diversa), l'incolla è un solo passo di annullamento, gli incolli ripetuti si spostano in diagonale, tutto resta dentro la pagina. L'incolla di immagini dagli appunti di sistema continua a funzionare; un testo copiato altrove non incolla elementi.
+- **Forme con l'evidenziatore:** rette, cerchi, ellissi e rettangoli riconosciuti anche con l'evidenziatore (solo contorno, semitrasparenti); il riempimento avanti e indietro resta un tratto libero. Valgono anche nelle miniature, nell'esportazione PDF, con la gomma e con «Mantieni tratto libero».
+- **`App.tsx` diviso (da 3093 a 23 righe):** la logica è in `hooks/useAppController.ts`, che compone dieci hook per argomento (`hooks/app/*`, stesso ordine di chiamata di prima); l'interfaccia è in `components/app/*`, con sottocartelle `header/`, `stage/`, `toolbar/`. Il codice è stato spostato senza riscriverlo; i test sono passati identici prima e dopo.
+- Test: 81 unitari e 20 nel browser (Playwright). Provato anche l'esportazione PDF dal browser.
+- Non verificato: penna e tablet reali, sessioni lunghe, scrittura reale nella cartella di backup.

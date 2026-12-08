@@ -30,7 +30,10 @@ import type {
   LessonPage,
   PageTemplate,
 } from '../types/lesson';
-import { getPressureOutlinePoints, getRectCorners, uid } from './geometry';
+import { getPressureOutlinePoints, getRectCorners, isHighlighterAnnotation, uid } from './geometry';
+
+/** Opacità dell'evidenziatore nel PDF esportato (strumento a mano libera e forme riconosciute). */
+const HIGHLIGHTER_OPACITY = 0.42;
 
 export const PAGE_WIDTH = 794;
 export const PAGE_HEIGHT = 1123;
@@ -428,8 +431,8 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
   const highlighterGsName = PDFName.of('GS_HL_40');
   const gsDict = pdfDoc.context.obj({
     Type: 'ExtGState',
-    ca: PDFNumber.of(0.42),
-    CA: PDFNumber.of(0.42),
+    ca: PDFNumber.of(HIGHLIGHTER_OPACITY),
+    CA: PDFNumber.of(HIGHLIGHTER_OPACITY),
   });
   const gsRef = pdfDoc.context.register(gsDict);
 
@@ -528,9 +531,9 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
 
     const pageAnns = doc.annotations.filter((a) => a.pageIndex === pIdx);
     const ordered: AnnotationItem[] = [
-      ...pageAnns.filter((a) => a.kind === 'stroke' && a.isHighlighter),
+      ...pageAnns.filter(isHighlighterAnnotation),
       ...pageAnns.filter((a) => a.kind === 'image' || a.kind === 'latex'),
-      ...pageAnns.filter((a) => !(a.kind === 'stroke' && a.isHighlighter) && a.kind !== 'image' && a.kind !== 'latex'),
+      ...pageAnns.filter((a) => !isHighlighterAnnotation(a) && a.kind !== 'image' && a.kind !== 'latex'),
     ];
 
     for (const ann of ordered) {
@@ -592,6 +595,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
 
       const color = hexToRgb(ann.color);
       const thickness = Math.max(0.5, ann.width * scaleStroke);
+      const shapeHighlighter = ann.kind !== 'stroke' && ann.highlighter === true;
 
       if (ann.kind === 'line') {
         pdfPage.drawLine({
@@ -600,6 +604,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
           thickness,
           color,
           lineCap: LineCapStyle.Round,
+          ...(shapeHighlighter ? { opacity: HIGHLIGHTER_OPACITY } : {}),
         });
         continue;
       }
@@ -611,6 +616,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
           size: ann.r * scaleStroke,
           borderWidth: thickness,
           borderColor: color,
+          ...(shapeHighlighter ? { borderOpacity: HIGHLIGHTER_OPACITY } : {}),
         });
         continue;
       }
@@ -625,6 +631,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
           rotate: degrees(rotDeg),
           borderWidth: thickness,
           borderColor: color,
+          ...(shapeHighlighter ? { borderOpacity: HIGHLIGHTER_OPACITY } : {}),
         });
         continue;
       }
@@ -633,6 +640,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
         const corners = getRectCorners(ann);
         pdfPage.pushOperators(
           pushGraphicsState(),
+          ...(shapeHighlighter ? [setGraphicsState(highlighterGsName)] : []),
           setLineWidth(thickness),
           setLineJoin(LineJoinStyle.Round),
           setStrokingColor(color),

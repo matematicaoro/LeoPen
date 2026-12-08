@@ -28,6 +28,8 @@ export interface LineShapeAnnotation extends BaseAnnotation {
   x2: number;
   y2: number;
   originalPoints?: Point[];
+  /** Forma tracciata con l'evidenziatore: disegnata nello strato evidenziatore, semitrasparente. */
+  highlighter?: boolean;
 }
 
 export interface CircleShapeAnnotation extends BaseAnnotation {
@@ -36,6 +38,8 @@ export interface CircleShapeAnnotation extends BaseAnnotation {
   cy: number;
   r: number;
   originalPoints?: Point[];
+  /** Forma tracciata con l'evidenziatore: disegnata nello strato evidenziatore, semitrasparente. */
+  highlighter?: boolean;
 }
 
 export interface EllipseShapeAnnotation extends BaseAnnotation {
@@ -46,6 +50,8 @@ export interface EllipseShapeAnnotation extends BaseAnnotation {
   ry: number;
   rotation: number;
   originalPoints?: Point[];
+  /** Forma tracciata con l'evidenziatore: disegnata nello strato evidenziatore, semitrasparente. */
+  highlighter?: boolean;
 }
 
 export interface RectShapeAnnotation extends BaseAnnotation {
@@ -56,6 +62,8 @@ export interface RectShapeAnnotation extends BaseAnnotation {
   h: number;
   rotation: number;
   originalPoints?: Point[];
+  /** Forma tracciata con l'evidenziatore: disegnata nello strato evidenziatore, semitrasparente. */
+  highlighter?: boolean;
 }
 
 export interface LatexAnnotation extends BaseAnnotation {
@@ -74,7 +82,10 @@ export interface ImageAnnotation extends BaseAnnotation {
   y: number;
   w: number;
   h: number;
+  /** Sempre valorizzato in memoria; vuoto nei record salvati, dove l'immagine è un Blob indicato da `imageRef`. */
   dataUrl: string;
+  /** Solo nei record salvati: hash del contenuto, chiave del Blob nello store delle immagini. */
+  imageRef?: string;
 }
 
 export type AnnotationItem =
