@@ -1,5 +1,6 @@
 import type { LessonDocument } from '../types/lesson';
-import { base64ToUint8Array } from './pdfVector';
+import { base64ToUint8Array } from './pageBasics';
+import { documentShapeProblem, firstAnnotationProblem } from './docValidation';
 // Binary container: magic + JSON byte length + JSON + original PDF bytes.
 export const PROJECT_FORMAT_VERSION = 1;
 export function buildProjectBlob(doc: LessonDocument): Blob {
@@ -21,8 +22,10 @@ export async function importProject(file: Blob): Promise<LessonDocument> {
   const n = new DataView(header).getUint32(8);
   if(n>file.size-12 || n>100_000_000) throw new Error('Dimensione non valida');
   const d = JSON.parse(await file.slice(12,12+n).text());
-  if(!d || typeof d.title!=='string' || typeof d.courseName!=='string' || !Array.isArray(d.pages) || !d.pages.length || !Array.isArray(d.annotations)) throw new Error('Progetto non valido');
-  if(d.pages.some((p:any,i:number)=>p.index!==i || !Number.isFinite(p.width) || p.width<=0 || !Number.isFinite(p.height) || p.height<=0) || d.annotations.some((a:any)=>!a || typeof a.id!=='string' || !Number.isInteger(a.pageIndex) || a.pageIndex<0 || a.pageIndex>=d.pages.length || !['stroke','line','circle','ellipse','rect','latex','image'].includes(a.kind))) throw new Error('Contenuto non valido');
+  const shapeProblem = documentShapeProblem(d);
+  if (shapeProblem) throw new Error(`Progetto non valido: ${shapeProblem}`);
+  const annotationProblem = firstAnnotationProblem(d);
+  if (annotationProblem) throw new Error(`Contenuto non valido: ${annotationProblem}`);
   const pdf = file.slice(12+n,undefined,'application/pdf');
   if(d.pages.some((p:any)=>p.template==='pdf') && (!pdf.size || !(await pdf.slice(0,1024).text()).includes('%PDF-'))) throw new Error('PDF mancante');
   return {...d,id:crypto.randomUUID(),updatedAt:Date.now(),pdfBase64:null,pdfBlob:pdf.size?pdf:undefined};

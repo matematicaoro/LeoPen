@@ -9,3 +9,5 @@ coverage/
 
 .aistudio/
 dev-dist/
+playwright-report/
+test-results/
