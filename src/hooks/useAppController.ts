@@ -8,6 +8,7 @@ import { useProjectionAndExport } from './app/useProjectionAndExport';
 import { useViewportNavigation } from './app/useViewportNavigation';
 import { useDocumentSearch } from './app/useDocumentSearch';
 import { useWorkspaceDerived } from './app/useWorkspaceDerived';
+import { useToolShortcuts } from './app/useToolShortcuts';
 
 /**
  * Compone gli hook di Leo Pen, nello stesso ordine in cui il codice era scritto in origine
@@ -25,6 +26,7 @@ export function useAppController() {
   const viewportNavigation = useViewportNavigation({ ...appState });
   const documentSearch = useDocumentSearch({ ...appState, ...viewportNavigation });
   const workspaceDerived = useWorkspaceDerived({ ...appState, ...annotationEditing });
+  useToolShortcuts(appState);
 
   return {
     ...appState,

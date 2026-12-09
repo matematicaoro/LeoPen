@@ -117,3 +117,10 @@ export async function lassoStroke(page: Page, pageIndex = 0) {
   }
   await page.mouse.up();
 }
+
+/** Apre il menu «Pagine» o «File» della barra strumenti (le voci compaiono solo da aperto). */
+export async function openMenu(page: Page, menu: 'pagine' | 'file') {
+  const title = menu === 'file' ? 'File, archivio e altro' : 'Pagine, zoom e ricerca';
+  await page.getByTitle(title).click();
+  await expect(page.getByRole('group', {name: menu === 'file' ? 'Menu File' : 'Menu Pagine'})).toBeVisible();
+}

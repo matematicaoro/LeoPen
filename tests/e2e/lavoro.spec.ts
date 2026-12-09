@@ -1,6 +1,6 @@
 import {expect, test} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {PNG_BYTES, drawStroke, loadPdf, makePdf, openApp, savedAnnotationCount, shownAnnotationCount} from './helpers';
+import {PNG_BYTES, drawStroke, loadPdf, makePdf, openApp, openMenu, savedAnnotationCount, shownAnnotationCount} from './helpers';
 
 test('il lavoro si recupera dopo la ricarica della pagina', async ({page}) => {
   await openApp(page);
@@ -22,6 +22,7 @@ test('il progetto .leopen si esporta e si riapre senza perdite', async ({page}, 
   await drawStroke(page);
   await expect.poll(() => shownAnnotationCount(page)).toBe(1);
 
+  await openMenu(page, 'file');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', {name: 'Salva progetto .leopen'}).click(),
@@ -44,6 +45,7 @@ test('un progetto .leopen con un\'immagine è binario e si riapre con l\'immagin
   await page.locator('input[type=file][accept="image/*"]').setInputFiles({name: 'figura.png', mimeType: 'image/png', buffer: PNG_BYTES});
   await expect.poll(() => shownAnnotationCount(page)).toBe(1);
 
+  await openMenu(page, 'file');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', {name: 'Salva progetto .leopen'}).click(),
@@ -67,6 +69,7 @@ test('un progetto .leopen con un\'immagine è binario e si riapre con l\'immagin
 test('la finestra backup mostra stato e spazio del browser', async ({page}) => {
   await openApp(page);
   await loadPdf(page, await makePdf(1));
+  await openMenu(page, 'file');
   await page.getByRole('button', {name: /Backup su file/}).click();
   const dialog = page.getByRole('dialog', {name: 'Backup e spazio'});
   await expect(dialog.getByText('Spazio del browser')).toBeVisible();

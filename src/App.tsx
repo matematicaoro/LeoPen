@@ -6,6 +6,7 @@ import { WorkspaceToolbar } from './components/app/WorkspaceToolbar';
 import { SearchBar } from './components/app/SearchBar';
 import { MainStage } from './components/app/MainStage';
 import { AppModals } from './components/app/AppModals';
+import { BottomDock } from './components/app/BottomDock';
 
 export default function App() {
   const c = useAppController();
@@ -17,6 +18,7 @@ export default function App() {
       <WorkspaceToolbar c={c} />
       <SearchBar c={c} />
       <MainStage c={c} />
+      <BottomDock c={c} />
       <AppModals c={c} />
     </div>
   );

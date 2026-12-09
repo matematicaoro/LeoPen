@@ -1,32 +1,27 @@
-
 import { SmartOptionsPopover } from './toolbar/SmartOptionsPopover';
-import { ToolbarSubBar } from './toolbar/ToolbarSubBar';
-import { ToolbarRightGroup } from './toolbar/ToolbarRightGroup';
-import { ToolbarLeftGroup } from './toolbar/ToolbarLeftGroup';
+import { ToolbarInsert, ToolbarTools, ToolbarUndoRedo } from './toolbar/ToolbarTools';
+import { ExportButton, ToolbarMenus } from './toolbar/ToolbarMenus';
 import type { AppController } from '../../hooks/useAppController';
 
-/** Barra degli strumenti di lavoro. */
+/**
+ * Barra degli strumenti su una sola riga: strumenti, colori e spessori sempre visibili,
+ * poi i menu Pagine, Opzioni e File e il pulsante principale. Su schermi stretti la riga scorre.
+ */
 export function WorkspaceToolbar({ c }: { c: AppController }) {
-  const {
-    doc,
-    isProjectionMode,
-  } = c;
+  const { doc, isProjectionMode } = c;
+  if (isProjectionMode || !doc) return null;
   return (
-    <>
-      {/* Primary Workspace Toolbar — Organized, Responsive Wrapping, Never Overflows */}
-      {!isProjectionMode && doc && (
-        <div className="relative z-20 shrink-0 border-b border-slate-200 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 sm:px-4">
-            <ToolbarLeftGroup c={c} />
-
-            <ToolbarRightGroup c={c} />
-          </div>
-
-          <ToolbarSubBar c={c} />
-
-          <SmartOptionsPopover c={c} />
+    <div className="relative z-40 shrink-0 border-b border-slate-200 bg-white">
+      <div className="flex items-center gap-2 overflow-x-auto px-2.5 py-1.5 sm:px-4" role="toolbar" aria-label="Strumenti di scrittura">
+        <ToolbarTools c={c} />
+        <ToolbarInsert c={c} />
+        <ToolbarUndoRedo c={c} />
+        <div className="ml-auto flex shrink-0 items-center gap-2 pl-2 pr-1">
+          <ToolbarMenus c={c} />
+          <ExportButton c={c} />
         </div>
-      )}
-    </>
+      </div>
+      <SmartOptionsPopover c={c} />
+    </div>
   );
 }
