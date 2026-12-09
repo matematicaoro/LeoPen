@@ -2,8 +2,12 @@ import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { EditorLockGate } from './components/EditorLockGate';
 import 'katex/dist/katex.min.css';
 import './index.css';
+import { installContextMenuBlock } from './utils/blockContextMenu';
+
+installContextMenuBlock();
 
 const updateSW = registerSW({immediate: true, onRegisteredSW(_url, registration) {
   if (!registration) return;
@@ -21,4 +25,4 @@ const updateSW = registerSW({immediate: true, onRegisteredSW(_url, registration)
 window.addEventListener('error', (e) => console.error('Leo Pen: errore non gestito', e.error ?? e.message));
 window.addEventListener('unhandledrejection', (e) => console.error('Leo Pen: promise rifiutata', e.reason));
 
-createRoot(document.getElementById('root')!).render(<ErrorBoundary><App /></ErrorBoundary>);
+createRoot(document.getElementById('root')!).render(<ErrorBoundary><EditorLockGate><App /></EditorLockGate></ErrorBoundary>);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import katex from 'katex';
+import { useKatex } from '../utils/katexLoader';
 import { X, Sigma } from 'lucide-react';
 
 interface InsertLatexModalProps {
@@ -80,9 +80,10 @@ export const InsertLatexModal: React.FC<InsertLatexModalProps> = ({
     }
   }, [isOpen, initialLatex, initialColor, initialFontSize]);
 
+  const katex = useKatex();
   const renderedHtml = useMemo(() => {
     const trimmed = latex.trim();
-    if (!trimmed) return '';
+    if (!trimmed || !katex) return '';
     try {
       return katex.renderToString(trimmed, {
                 trust: false,
@@ -95,7 +96,7 @@ export const InsertLatexModal: React.FC<InsertLatexModalProps> = ({
     } catch {
       return '';
     }
-  }, [latex]);
+  }, [latex, katex]);
 
   if (!isOpen) return null;
 

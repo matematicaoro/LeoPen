@@ -22,7 +22,6 @@ import {
   PDFName,
   PDFNumber,
 } from 'pdf-lib';
-import katex from 'katex';
 import { toCanvas } from 'html-to-image';
 import type {
   AnnotationItem,
@@ -30,10 +29,13 @@ import type {
   LessonPage,
   PageTemplate,
 } from '../types/lesson';
-import { getPressureOutlinePoints, getRectCorners, uid } from './geometry';
+import { getPressureOutlinePoints, getRectCorners, isHighlighterAnnotation, uid } from './geometry';
 
-export const PAGE_WIDTH = 794;
-export const PAGE_HEIGHT = 1123;
+/** Opacità dell'evidenziatore nel PDF esportato (strumento a mano libera e forme riconosciute). */
+const HIGHLIGHTER_OPACITY = 0.42;
+
+import { PAGE_WIDTH, PAGE_HEIGHT, arrayBufferToBase64, base64ToUint8Array } from './pageBasics';
+export { PAGE_WIDTH, PAGE_HEIGHT, arrayBufferToBase64, base64ToUint8Array };
 
 // A4 size in PDF points (72 DPI)
 const PDF_A4_WIDTH = 595.28;
@@ -53,25 +55,6 @@ export function hexToRgb(hex: string) {
   const g = ((num >> 8) & 255) / 255;
   const b = (num & 255) / 255;
   return rgb(r, g, b);
-}
-
-export function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
-export function base64ToUint8Array(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
 }
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
@@ -226,6 +209,7 @@ async function renderLatexToPngBytes(
   wrapper.style.lineHeight = '1.25';
   wrapper.style.background = 'transparent';
   wrapper.style.whiteSpace = 'nowrap';
+  const { default: katex } = await import('katex');
   wrapper.innerHTML = katex.renderToString(latex, {
                 trust: false,
                 maxExpand: 1000,
@@ -428,8 +412,8 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
   const highlighterGsName = PDFName.of('GS_HL_40');
   const gsDict = pdfDoc.context.obj({
     Type: 'ExtGState',
-    ca: PDFNumber.of(0.42),
-    CA: PDFNumber.of(0.42),
+    ca: PDFNumber.of(HIGHLIGHTER_OPACITY),
+    CA: PDFNumber.of(HIGHLIGHTER_OPACITY),
   });
   const gsRef = pdfDoc.context.register(gsDict);
 
@@ -528,9 +512,9 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
 
     const pageAnns = doc.annotations.filter((a) => a.pageIndex === pIdx);
     const ordered: AnnotationItem[] = [
-      ...pageAnns.filter((a) => a.kind === 'stroke' && a.isHighlighter),
+      ...pageAnns.filter(isHighlighterAnnotation),
       ...pageAnns.filter((a) => a.kind === 'image' || a.kind === 'latex'),
-      ...pageAnns.filter((a) => !(a.kind === 'stroke' && a.isHighlighter) && a.kind !== 'image' && a.kind !== 'latex'),
+      ...pageAnns.filter((a) => !isHighlighterAnnotation(a) && a.kind !== 'image' && a.kind !== 'latex'),
     ];
 
     for (const ann of ordered) {
@@ -592,6 +576,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
 
       const color = hexToRgb(ann.color);
       const thickness = Math.max(0.5, ann.width * scaleStroke);
+      const shapeHighlighter = ann.kind !== 'stroke' && ann.highlighter === true;
 
       if (ann.kind === 'line') {
         pdfPage.drawLine({
@@ -600,6 +585,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
           thickness,
           color,
           lineCap: LineCapStyle.Round,
+          ...(shapeHighlighter ? { opacity: HIGHLIGHTER_OPACITY } : {}),
         });
         continue;
       }
@@ -611,6 +597,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
           size: ann.r * scaleStroke,
           borderWidth: thickness,
           borderColor: color,
+          ...(shapeHighlighter ? { borderOpacity: HIGHLIGHTER_OPACITY } : {}),
         });
         continue;
       }
@@ -625,6 +612,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
           rotate: degrees(rotDeg),
           borderWidth: thickness,
           borderColor: color,
+          ...(shapeHighlighter ? { borderOpacity: HIGHLIGHTER_OPACITY } : {}),
         });
         continue;
       }
@@ -633,6 +621,7 @@ export async function exportVectorPdf(doc: LessonDocument): Promise<Uint8Array> 
         const corners = getRectCorners(ann);
         pdfPage.pushOperators(
           pushGraphicsState(),
+          ...(shapeHighlighter ? [setGraphicsState(highlighterGsName)] : []),
           setLineWidth(thickness),
           setLineJoin(LineJoinStyle.Round),
           setStrokingColor(color),
