@@ -6,7 +6,7 @@ import { type ExportFileHandle } from '../../utils/exportHandleStore';
 import { useStorageHealth } from '../useStorageHealth';
 import { useAutoBackup } from '../useAutoBackup';
 import { usePWAInstall } from '../usePWAInstall';
-import { PASTEL_HIGHLIGHTERS, PEN_COLORS } from '../../appConstants';
+import { DEFAULT_PEN_WIDTH, PASTEL_HIGHLIGHTERS, PEN_COLORS } from '../../appConstants';
 
 
 /** Stato di base: documento, strumenti, pannelli, riferimenti. */
@@ -23,7 +23,7 @@ export function useAppState() {
 
   // Pen & Highlighter Settings
   const [penColor, setPenColor] = useState(PEN_COLORS[0].hex);
-  const [penWidth, setPenWidth] = useState(2.5);
+  const [penWidth, setPenWidth] = useState(DEFAULT_PEN_WIDTH);
   const [highlighterColor, setHighlighterColor] = useState(PASTEL_HIGHLIGHTERS[0].hex);
   const [highlighterWidth, setHighlighterWidth] = useState(22);
 
@@ -33,6 +33,7 @@ export function useAppState() {
 
   // Smart Assistance & Palm Rejection
   const [shapeRecognitionEnabled, setShapeRecognitionEnabled] = useState(true);
+  const [shapePauseRequired, setShapePauseRequired] = useState(false);
   const [scribbleAutoEraseEnabled, setScribbleAutoEraseEnabled] = useState(true);
   const [palmRejectionEnabled, setPalmRejectionEnabled] = useState(true);
   const [stylusOnlyMode, setStylusOnlyMode] = useState(false);
@@ -218,6 +219,7 @@ export function useAppState() {
     setSearchQuery,
     setSelectedAnnotationIds,
     setShapeRecognitionEnabled,
+    setShapePauseRequired,
     setSidebarOpen,
     setStylusOnlyMode,
     setThumbnailsModalOpen,
@@ -227,6 +229,7 @@ export function useAppState() {
     setWritingOptionsOpen,
     setZoom,
     shapeRecognitionEnabled,
+    shapePauseRequired,
     showToast,
     sidebarOpen,
     storageHealth,

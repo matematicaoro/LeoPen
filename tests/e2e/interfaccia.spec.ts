@@ -100,7 +100,7 @@ test('la barra mostra colori e spessori senza cambiare riga, e le scorciatoie ca
   await expect(pen).toHaveAttribute('aria-pressed', 'true');
 
   await page.keyboard.press(']');
-  await expect(page.getByRole('button', {name: 'Spessore 4'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: 'Spessore 1.8'})).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Scrivi e Scorri stanno nella barra in basso e i menu raccolgono le altre voci', async ({page}) => {

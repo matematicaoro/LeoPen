@@ -8,9 +8,11 @@ export function SmartOptionsPopover({ c }: { c: AppController }) {
     scribbleAutoEraseEnabled,
     setPalmRejectionEnabled,
     setScribbleAutoEraseEnabled,
+    setShapePauseRequired,
     setShapeRecognitionEnabled,
     setStylusOnlyMode,
     setWritingOptionsOpen,
+    shapePauseRequired,
     shapeRecognitionEnabled,
     stylusOnlyMode,
     writingOptionsOpen,
@@ -57,6 +59,24 @@ export function SmartOptionsPopover({ c }: { c: AppController }) {
                       {shapeRecognitionEnabled ? 'ON' : 'OFF'}
                     </span>
                   </button>
+
+                  {shapeRecognitionEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setShapePauseRequired((v) => !v)}
+                      title="Se attivo, la forma viene riconosciuta solo se tieni fermo il pennino circa mezzo secondo prima di sollevarlo: lettere e simboli restano sempre a mano libera"
+                      className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        shapePauseRequired
+                          ? 'border-blue-600 bg-blue-50 text-blue-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="font-medium">Forme solo dopo una pausa</span>
+                      <span className="text-[10px] font-semibold uppercase">
+                        {shapePauseRequired ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

@@ -85,6 +85,14 @@ function resamplePoints(points: Point[], step = 4): Point[] {
   return out;
 }
 
+/** Lunghezza minima, in unità di pagina, perché una linea diventi una retta. */
+export const MIN_SHAPE_LENGTH = 60;
+/** Dimensioni minime di un cerchio, un'ellisse o un rettangolo: più piccoli sono lettere o cifre (o, 0, O). */
+export const MIN_CLOSED_SHAPE_DIAG = 58;
+export const MIN_CLOSED_SHAPE_SIDE = 24;
+/** Con «Forme solo dopo una pausa»: quanto deve restare fermo il pennino prima di staccarsi, in millisecondi. */
+export const SHAPE_PAUSE_MS = 450;
+
 export type RecognizedShapeResult =
   | { kind: 'line'; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'circle'; cx: number; cy: number; r: number }
@@ -94,7 +102,7 @@ export type RecognizedShapeResult =
 export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResult | null {
   if (rawPoints.length < 4) return null;
   const totalLen = pathLength(rawPoints);
-  if (totalLen < 22) return null;
+  if (totalLen < MIN_SHAPE_LENGTH) return null;
 
   const first = rawPoints[0];
   const last = rawPoints[rawPoints.length - 1];
@@ -102,14 +110,14 @@ export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResu
   const bbox = getBoundingBox(rawPoints);
   const bboxDiag = Math.hypot(bbox.width, bbox.height);
 
-  // 1. Line detection
-  if (endToEnd > 18 && endToEnd / totalLen > 0.88) {
+  // 1. Line detection: abbastanza lunga e davvero dritta (le lettere e i simboli a mano libera, come T, ∫ o ⇒, restano tratti)
+  if (endToEnd >= MIN_SHAPE_LENGTH * 0.9 && endToEnd / totalLen > 0.9) {
     let maxDev = 0;
     for (const p of rawPoints) {
       const d = pointToSegmentDist(p, first, last);
       if (d > maxDev) maxDev = d;
     }
-    if (maxDev <= Math.max(8, totalLen * 0.055)) {
+    if (maxDev <= Math.max(4, totalLen * 0.045)) {
       let x1 = first.x;
       let y1 = first.y;
       let x2 = last.x;
@@ -135,7 +143,7 @@ export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResu
 
   // 2. Closed curve check (circle or ellipse)
   const samples = resamplePoints(rawPoints, Math.max(1, Math.min(4, totalLen / 80)));
-  if (samples.length < 10 || bboxDiag < 26) return null;
+  if (samples.length < 10 || bboxDiag < MIN_CLOSED_SHAPE_DIAG || Math.min(bbox.width, bbox.height) < MIN_CLOSED_SHAPE_SIDE) return null;
 
   // Arc-length weighted centroid (resampling gives uniform spacing)
   let cx = 0;
@@ -419,6 +427,52 @@ export function recognizeGeometricShape(rawPoints: Point[]): RecognizedShapeResu
   };
 }
 
+/** Passate (andata o ritorno) lungo un asse, ognuna lunga almeno `minSwing`. */
+function countSweeps(values: number[], minSwing: number): number {
+  if (values.length < 2) return 0;
+  let dir = 0;
+  let pivot = values[0];
+  let cur = values[0];
+  let sweeps = 0;
+  for (let i = 1; i < values.length; i++) {
+    const v = values[i];
+    if (dir === 0) {
+      if (Math.abs(v - pivot) >= minSwing) {
+        dir = v > pivot ? 1 : -1;
+        cur = v;
+        sweeps = 1;
+      }
+    } else if (dir > 0) {
+      if (v > cur) cur = v;
+      else if (cur - v >= minSwing) {
+        dir = -1;
+        pivot = cur;
+        cur = v;
+        sweeps++;
+      }
+    } else {
+      if (v < cur) cur = v;
+      else if (v - cur >= minSwing) {
+        dir = 1;
+        pivot = cur;
+        cur = v;
+        sweeps++;
+      }
+    }
+  }
+  return sweeps;
+}
+
+/** Passate minime perché un tratto sia uno scarabocchio di cancellazione. */
+export const MIN_SCRIBBLE_SWEEPS = 5;
+/** Quanto può avanzare lo scarabocchio, per ogni passata, rispetto alla lunghezza della passata. */
+export const MAX_SCRIBBLE_DRIFT = 0.12;
+
+/**
+ * Uno scarabocchio per cancellare va avanti e indietro, molte volte, sullo stesso punto: ogni passata è lunga
+ * quasi quanto tutto lo scarabocchio e quasi non avanza. Il corsivo veloce, invece, avanza di parecchio a ogni
+ * lettera e le sue oscillazioni sono piccole rispetto all'altezza della parola.
+ */
 export function detectScribbleGesture(rawPoints: Point[]): boolean {
   if (rawPoints.length < 12) return false;
   const bbox = getBoundingBox(rawPoints);
@@ -426,31 +480,26 @@ export function detectScribbleGesture(rawPoints: Point[]): boolean {
   if (diag < 18 || diag > 340) return false;
 
   const len = pathLength(rawPoints);
-  if (len < diag * 2.15) return false;
+  if (len < diag * 3) return false;
 
-  const sampled = resamplePoints(rawPoints, 7);
-  if (sampled.length < 8) return false;
+  const sampled = resamplePoints(rawPoints, 5);
+  if (sampled.length < 10) return false;
 
-  let reversals = 0;
-  let prevVx = sampled[1].x - sampled[0].x;
-  let prevVy = sampled[1].y - sampled[0].y;
-
-  for (let i = 2; i < sampled.length; i++) {
-    const vx = sampled[i].x - sampled[i - 1].x;
-    const vy = sampled[i].y - sampled[i - 1].y;
-    const m1 = Math.hypot(prevVx, prevVy);
-    const m2 = Math.hypot(vx, vy);
-    if (m1 > 0.5 && m2 > 0.5) {
-      const cos = (prevVx * vx + prevVy * vy) / (m1 * m2);
-      if (cos < -0.35) {
-        reversals += 1;
-      }
-    }
-    prevVx = vx;
-    prevVy = vy;
+  // Si prova su otto direzioni: lo scarabocchio può essere orizzontale, verticale o inclinato.
+  for (let k = 0; k < 8; k++) {
+    const ang = (k * Math.PI) / 8;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const along = sampled.map((p) => p.x * c + p.y * s);
+    const across = sampled.map((p) => -p.x * s + p.y * c);
+    const extent = Math.max(...along) - Math.min(...along);
+    if (extent < 18) continue;
+    const sweeps = countSweeps(along, extent * 0.5);
+    if (sweeps < MIN_SCRIBBLE_SWEEPS) continue;
+    const drift = Math.max(...across) - Math.min(...across);
+    if (drift / sweeps <= extent * MAX_SCRIBBLE_DRIFT) return true;
   }
-
-  return reversals >= 4;
+  return false;
 }
 
 export function doesAnnotationIntersectPolyline(

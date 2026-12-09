@@ -33,6 +33,7 @@ import { useLiveCanvas } from '../hooks/page/useLiveCanvas';
 import { usePageInteraction } from '../hooks/page/usePageInteraction';
 import { PageTemplateBackground } from './PageTemplateBackground';
 import { SelectionHandlesLayer } from './SelectionHandlesLayer';
+import { cursorForTool } from '../utils/penCursor';
 import type { PdfPageCanvasProps } from './canvasTypes';
 
 
@@ -52,6 +53,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
   eraserMode,
   eraserRadius,
   shapeRecognitionEnabled,
+  shapePauseRequired,
   scribbleAutoEraseEnabled,
   palmRejectionEnabled,
   stylusOnlyMode,
@@ -117,6 +119,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
     eraserMode,
     eraserRadius,
     shapeRecognitionEnabled,
+    shapePauseRequired,
     scribbleAutoEraseEnabled,
     palmRejectionEnabled,
     stylusOnlyMode,
@@ -259,13 +262,10 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
         maxWidth: `${page.width * zoom}px`,
         maxHeight: `${page.height * zoom}px`,
         touchAction: canWrite ? 'none' : 'pan-x pan-y pinch-zoom',
+        ...(canWrite ? { cursor: cursorForTool(tool, penColor, highlighterColor) } : {}),
       }}
       className={`relative mx-auto shrink-0 select-none bg-white shadow-sm ring-1 ring-slate-200 transition-shadow ${
-        canWrite
-          ? tool === 'select'
-            ? 'cursor-default'
-            : 'cursor-crosshair'
-          : 'cursor-grab active:cursor-grabbing'
+        canWrite ? '' : 'cursor-grab active:cursor-grabbing'
       }`}
     >
       {/* Underlying PDF Raster Canvas */}

@@ -51,6 +51,7 @@ export interface PdfPageCanvasProps {
   eraserMode: EraserMode;
   eraserRadius: number;
   shapeRecognitionEnabled: boolean;
+  shapePauseRequired: boolean;
   scribbleAutoEraseEnabled: boolean;
   palmRejectionEnabled: boolean;
   stylusOnlyMode: boolean;

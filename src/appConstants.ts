@@ -17,7 +17,9 @@ export const PASTEL_HIGHLIGHTERS = [
   { hex: '#DDD6FE', label: 'Lavanda Pastello' },
 ];
 
-export const PEN_WIDTHS = [1.5, 2.5, 4, 6];
+/** Spessori della penna: dal tratto finissimo al segno marcato. */
+export const PEN_WIDTHS = [0.8, 1.2, 1.8, 2.5, 4];
+export const DEFAULT_PEN_WIDTH = 1.2;
 
 export const HIGHLIGHTER_WIDTHS = [14, 22, 32];
 

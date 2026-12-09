@@ -56,6 +56,7 @@ export function MainStage({ c }: { c: AppController }) {
     setUndoStack,
     setZoom,
     shapeRecognitionEnabled,
+    shapePauseRequired,
     showToast,
     stylusOnlyMode,
     toastMsg,
@@ -143,6 +144,7 @@ export function MainStage({ c }: { c: AppController }) {
                 eraserMode={eraserMode}
                 eraserRadius={eraserRadius}
                 shapeRecognitionEnabled={shapeRecognitionEnabled}
+                shapePauseRequired={shapePauseRequired}
                 scribbleAutoEraseEnabled={scribbleAutoEraseEnabled}
                 palmRejectionEnabled={palmRejectionEnabled}
                 stylusOnlyMode={stylusOnlyMode}

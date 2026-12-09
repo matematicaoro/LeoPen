@@ -8,6 +8,7 @@ import {
   isPointInPolygon,
   pathLength,
   recognizeGeometricShape,
+  SHAPE_PAUSE_MS,
   scaleAnnotationInBox,
   translateAnnotation,
   uid,
@@ -26,6 +27,7 @@ type InteractionProps = Pick<
   | 'eraserMode'
   | 'eraserRadius'
   | 'shapeRecognitionEnabled'
+  | 'shapePauseRequired'
   | 'scribbleAutoEraseEnabled'
   | 'palmRejectionEnabled'
   | 'stylusOnlyMode'
@@ -70,6 +72,7 @@ export function usePageInteraction({
   eraserMode,
   eraserRadius,
   shapeRecognitionEnabled,
+  shapePauseRequired,
   scribbleAutoEraseEnabled,
   palmRejectionEnabled,
   stylusOnlyMode,
@@ -96,6 +99,8 @@ export function usePageInteraction({
 
   // Il tocco che arriva con qualcosa di selezionato serve solo a deselezionare: se non si muove non lascia un punto.
   const dismissTapRef = useRef(false);
+  // Istante dell'ultimo movimento vero del tratto in corso: serve a sapere se il pennino si è fermato prima di staccarsi.
+  const lastMoveAtRef = useRef(0);
   const [hoveredEraserPt, setHoveredEraserPt] = useState<Point | null>(null);
   const [scribbleDeleteIds, setScribbleDeleteIds] = useState<Set<string>>(new Set());
   const [lassoPreviewPts, setLassoPreviewPts] = useState<Point[] | null>(null);
@@ -189,6 +194,7 @@ export function usePageInteraction({
 
     // Start drawing / highlighting / erasing
     dismissTapRef.current = selectedAnnotationIds.length > 0;
+    lastMoveAtRef.current = performance.now();
     onSelectAnnotations([]);
     isDrawingRef.current = true;
     activePointerIdRef.current = e.pointerId;
@@ -320,7 +326,10 @@ export function usePageInteraction({
         pts.push({...p,p:sample.pressure>0?sample.pressure:0.5}); changed=true;
       }
     }
-    if (changed) drawLivePreview(pts);
+    if (changed) {
+      lastMoveAtRef.current = performance.now();
+      drawLivePreview(pts);
+    }
   };
 
   const finishInteraction = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -388,6 +397,7 @@ export function usePageInteraction({
     clearLiveCanvas();
     setScribbleDeleteIds(new Set());
 
+    const pausedMs = performance.now() - lastMoveAtRef.current;
     const dismissOnly = dismissTapRef.current;
     dismissTapRef.current = false;
     if (pts.length === 0) return;
@@ -433,7 +443,7 @@ export function usePageInteraction({
     }
 
     // 3. Pen or highlighter with Geometric Shape Recognition (Lines, Circles, Ellipses, Rectangles)
-    if ((tool === 'pen' || tool === 'highlighter') && shapeRecognitionEnabled) {
+    if ((tool === 'pen' || tool === 'highlighter') && shapeRecognitionEnabled && (!shapePauseRequired || pausedMs >= SHAPE_PAUSE_MS)) {
       const recognized = recognizeGeometricShape(pts);
       if (recognized) {
         const marker = tool === 'highlighter';
