@@ -72,3 +72,13 @@ Limiti: archivio ancora a record completi, undo/redo e immagini invariati, backu
 - Test: 104 unitari e 35 end-to-end (nuovi: scorciatoie e passo di spessore; colori e spessori nella barra; Scrivi/Scorri in basso e voci dei menu; tasto P in un campo di testo). Il controllo sulle scorciatoie è stato provato togliendo di proposito la protezione dei campi di testo: un test fallisce.
 - `npm audit` sulle dipendenze di produzione: 0 problemi. Segnala invece avvisi nuovi di livello moderato su strumenti di sviluppo (vitest, vite-plugin-pwa/workbox-build): non finiscono nell'app; la correzione richiede aggiornamenti di versione maggiore, rimandati.
 - Non verificato: l'effetto sulla mano con penna e tocco reali sul Lenovo; la lettura su telefono (la riga scorre di lato, quindi Pagine, File ed Esporta PDF stanno a destra).
+
+# Leo Pen 1.6.1 — nuovo logo
+- Tutti i loghi sono sostituiti con la nuova immagine «LeoPen - Editor PDF»: icone dell'app installata (48-512 px e maschera adattiva per Android), icona per iPhone/iPad, favicon e `.ico` (16-256 px), logo nell'intestazione, nella schermata iniziale e nella guida di installazione, immagine di anteprima per la condivisione.
+- Fuori dal riquadro arrotondato lo sfondo è trasparente (prima era bianco). Nelle icone fino a 128 px la scritta «LeoPen - Editor PDF» è tolta perché non sarebbe leggibile; da 192 px in su c'è. Per Android e iPhone la scritta resta e il disegno è nella zona sicura della maschera.
+- Le icone di un'app già installata sul dispositivo possono restare quelle vecchie finché non si reinstalla l'app (dipende dal sistema); nel browser e nella barra del PC cambiano all'aggiornamento.
+
+# Leo Pen 1.6.2 — deselezionare una forma riconosciuta
+- **Problema:** dopo il riconoscimento di una forma questa restava selezionata con le maniglie, e per toglierla non c'era un modo pulito: un tocco a vuoto con la penna la deselezionava ma lasciava anche un punto sulla pagina.
+- **Ora:** il pulsante **Fatto** nell'avviso «Forma: …»; il tasto **Esc**; il pulsante **Deseleziona** nella barra quando c'è una selezione (anche col lazo); un **tocco a vuoto** (penna, evidenziatore o gomma) che arriva con qualcosa di selezionato serve solo a deselezionare e, se non si muove, non lascia un punto. Se si muove, disegna come sempre. Senza selezione, un tocco lascia il suo punto come prima.
+- Test: 104 unitari e 38 end-to-end (nuovi: Fatto e Esc; tocco a vuoto senza punto e punto normale senza selezione; Deseleziona dopo il lazo). Provati togliendo di proposito il controllo del tocco e il tasto Esc: ogni volta un test fallisce.

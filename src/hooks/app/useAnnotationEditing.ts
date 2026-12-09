@@ -78,6 +78,11 @@ export function useAnnotationEditing(deps: AppStateApi) {
           }
           return;
         }
+        if (selectedAnnotationIds.length > 0) {
+          setSelectedAnnotationIds([]);
+          setLastRecognizedShape(null);
+          return;
+        }
       }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (!doc) return;
@@ -209,6 +214,12 @@ export function useAnnotationEditing(deps: AppStateApi) {
     onPasted: () => setTool('select'),
   });
 
+  /** Toglie la selezione (e l'avviso della forma riconosciuta) senza modificare nulla. */
+  const clearSelection = () => {
+    setSelectedAnnotationIds([]);
+    setLastRecognizedShape(null);
+  };
+
   const handleRevertRecognizedShape = () => {
     if (!lastRecognizedShape) return;
     // La forma può essere stata spostata o ridimensionata: il tratto libero segue la sua posizione attuale.
@@ -227,6 +238,7 @@ export function useAnnotationEditing(deps: AppStateApi) {
   };
 
   return {
+    clearSelection,
     handleBatchReplace,
     handleCommitAnnotation,
     handleRedo,

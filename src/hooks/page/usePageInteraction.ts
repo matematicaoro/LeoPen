@@ -94,6 +94,8 @@ export function usePageInteraction({
   const dragHandleRef = useRef<DragHandleState | null>(null);
   const lastDragPreviewRef = useRef<AnnotationItem[] | null>(null);
 
+  // Il tocco che arriva con qualcosa di selezionato serve solo a deselezionare: se non si muove non lascia un punto.
+  const dismissTapRef = useRef(false);
   const [hoveredEraserPt, setHoveredEraserPt] = useState<Point | null>(null);
   const [scribbleDeleteIds, setScribbleDeleteIds] = useState<Set<string>>(new Set());
   const [lassoPreviewPts, setLassoPreviewPts] = useState<Point[] | null>(null);
@@ -186,6 +188,7 @@ export function usePageInteraction({
     }
 
     // Start drawing / highlighting / erasing
+    dismissTapRef.current = selectedAnnotationIds.length > 0;
     onSelectAnnotations([]);
     isDrawingRef.current = true;
     activePointerIdRef.current = e.pointerId;
@@ -385,7 +388,10 @@ export function usePageInteraction({
     clearLiveCanvas();
     setScribbleDeleteIds(new Set());
 
+    const dismissOnly = dismissTapRef.current;
+    dismissTapRef.current = false;
     if (pts.length === 0) return;
+    if (dismissOnly && pathLength(pts) < 6) return;
 
     // 1. Eraser tool (partial or scribble: both erase only the touched/scribbled portion)
     if (tool === 'eraser') {

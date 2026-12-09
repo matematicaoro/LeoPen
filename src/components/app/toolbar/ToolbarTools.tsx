@@ -1,4 +1,4 @@
-import { PenTool, Highlighter, Eraser, Lasso, Crosshair, Sigma, ImagePlus, Copy, Scissors, ClipboardPaste, Trash2, Undo2, Redo2 } from 'lucide-react';
+import { X, PenTool, Highlighter, Eraser, Lasso, Crosshair, Sigma, ImagePlus, Copy, Scissors, ClipboardPaste, Trash2, Undo2, Redo2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { HIGHLIGHTER_WIDTHS, PASTEL_HIGHLIGHTERS, PEN_COLORS, PEN_WIDTHS } from '../../../appConstants';
 import type { ToolType } from '../../../types/lesson';
@@ -140,7 +140,7 @@ export function ToolbarTools({ c }: { c: AppController }) {
 
 /** Formule, immagini e azioni sulla selezione. */
 export function ToolbarInsert({ c }: { c: AppController }) {
-  const { deleteSelectedAnnotations, imageInputRef, interactionMode, selectedCount, selectionClipboard, setLatexModalState } = c;
+  const { clearSelection, deleteSelectedAnnotations, imageInputRef, interactionMode, selectedCount, selectionClipboard, setLatexModalState } = c;
   const writing = interactionMode === 'write';
   const quiet = `${BTN} text-slate-700 hover:bg-slate-100`;
   return (
@@ -174,6 +174,13 @@ export function ToolbarInsert({ c }: { c: AppController }) {
             </button>
           )}
         </div>
+      )}
+
+      {writing && selectedCount > 0 && (
+        <button type="button" onClick={clearSelection} title="Deseleziona (Esc)" className={`${BTN} shrink-0 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}>
+          <X className="h-4 w-4" />
+          <span>Deseleziona</span>
+        </button>
       )}
 
       {writing && selectedCount > 0 && (

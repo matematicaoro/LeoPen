@@ -1,9 +1,10 @@
-import { RotateCcw } from 'lucide-react';
+import { Check, RotateCcw } from 'lucide-react';
 import type { AppController } from '../../../hooks/useAppController';
 
 /** Avviso in basso: forma riconosciuta e messaggi brevi. */
 export function StageShapeToast({ c }: { c: AppController }) {
   const {
+    clearSelection,
     handleRevertRecognizedShape,
     lastRecognizedShape,
     selectedAnnotationIds,
@@ -28,6 +29,15 @@ export function StageShapeToast({ c }: { c: AppController }) {
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Mantieni tratto libero</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  title="Deseleziona la forma (Esc)"
+                  className="flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>Fatto</span>
                 </button>
               </div>
             )}

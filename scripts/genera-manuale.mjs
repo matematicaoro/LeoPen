@@ -34,7 +34,7 @@ const sections = [
     ['Immagine', 'carica un’immagine dal dispositivo; su PC puoi anche incollare immagini o screenshot copiati negli appunti premendo Ctrl+V (o Cmd+V su Mac).'],
   ]],
   ['5. Opzioni di scrittura intelligenti (pulsante Opzioni)', [
-    ['Forme Geometriche Auto', 'converte una linea dritta, un cerchio, un’ellisse o un rettangolo disegnati a mano in una forma precisa con maniglie di regolazione (con la penna e con l’evidenziatore). Se preferisci il tratto originale, clicca subito su Mantieni tratto libero nell’avviso in basso.'],
+    ['Forme Geometriche Auto', 'converte una linea dritta, un cerchio, un’ellisse o un rettangolo disegnati a mano in una forma precisa con maniglie di regolazione (con la penna e con l’evidenziatore). Per lasciare la forma com’è e togliere la selezione premi Fatto nell’avviso in basso, oppure Esc, oppure tocca un punto vuoto della pagina (il primo tocco serve solo a deselezionare e non lascia punti). Se preferisci il tratto originale, clicca subito su Mantieni tratto libero nell’avviso in basso.'],
     ['Scarabocchio Cancella', 'consente di cancellare al volo facendo un rapido scarabocchio sopra un tratto mentre usi la penna, senza cambiare strumento.'],
     ['Rifiuto Palmo', 'ignora i tocchi accidentali della mano sullo schermo quando appoggi il palmo per scrivere con la penna digitale.'],
     ['Solo Stilo (blocca dita)', 'visibile con Rifiuto Palmo attivo: in modalità Scrivi accetta solo il pennino (le dita restano attive per i pulsanti e per scorrere in modalità Scorri).'],
@@ -87,7 +87,7 @@ const shortcuts = [
   ['Ctrl + F (Mac: Cmd + F)', 'Apre la ricerca nel PDF, nei segnalibri e nelle formule'],
   ['Ctrl + Rotella mouse', 'Aumenta o riduce lo zoom del foglio'],
   ['Canc o Backspace', 'Elimina gli elementi selezionati con il Lazo'],
-  ['Esc', 'Chiude la ricerca, un menu aperto o la modalità Proiezione'],
+  ['Esc', 'Toglie la selezione (forma o lazo), chiude la ricerca o un menu, esce dalla modalità Proiezione'],
   ['P / H / E / L / R', 'Scelgono Penna, Evidenziatore, Gomma, Lazo, Laser (non funzionano dentro un campo di testo)'],
   ['[ e ]', 'Riducono o aumentano di un passo lo spessore di penna ed evidenziatore'],
 ];

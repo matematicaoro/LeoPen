@@ -76,3 +76,48 @@ test('«Mantieni tratto libero» dopo lo spostamento ripristina il tratto nella 
   expect(pathBox.y).toBeGreaterThan(beforeBox.y + 30);
   await expect.poll(() => shownAnnotationCount(page)).toBe(1);
 });
+
+test('«Fatto» e Esc tolgono la selezione della forma riconosciuta senza modificarla', async ({page}) => {
+  await lineWithHandles(page);
+  await page.getByRole('button', {name: 'Fatto'}).click();
+  await expect(page.getByText('Forma:')).toHaveCount(0);
+  await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(0);
+  await expect.poll(() => shownAnnotationCount(page)).toBe(1);
+  // la retta c'è ancora, tracciata
+  await expect(page.locator(`${page0} line:not([stroke-dasharray])`)).toHaveCount(1);
+
+  await drawWavyLine(page, 0);
+  await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Forma:')).toHaveCount(0);
+  await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(0);
+});
+
+test('un tocco a vuoto con la penna deseleziona la forma e non lascia un punto', async ({page}) => {
+  await lineWithHandles(page);
+  const box = await page.locator(page0).boundingBox();
+  if (!box) throw new Error('Pagina non visibile');
+  await page.mouse.click(box.x + box.width * 0.5, box.y + 120);
+  await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(0);
+  await expect(page.getByText('Forma:')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect.poll(() => shownAnnotationCount(page)).toBe(1);
+
+  // senza nulla di selezionato, un tocco continua a lasciare il suo punto
+  await page.mouse.click(box.x + box.width * 0.5, box.y + 120);
+  await expect.poll(() => shownAnnotationCount(page)).toBe(2);
+});
+
+test('il pulsante Deseleziona nella barra toglie la selezione fatta col lazo', async ({page}) => {
+  await lineWithHandles(page);
+  await page.getByRole('button', {name: 'Fatto'}).click();
+  await page.getByRole('button', {name: 'Lazo', exact: true}).click();
+  const box = await page.locator(page0).boundingBox();
+  if (!box) throw new Error('Pagina non visibile');
+  // tocco sulla retta: la seleziona
+  await page.mouse.click(box.x + box.width * 0.2 + 120, box.y + box.height * 0.4 + 6);
+  await expect(page.getByRole('button', {name: 'Deseleziona'})).toBeVisible();
+  await page.getByRole('button', {name: 'Deseleziona'}).click();
+  await expect(page.getByRole('button', {name: 'Deseleziona'})).toHaveCount(0);
+  await expect.poll(() => shownAnnotationCount(page)).toBe(1);
+});
