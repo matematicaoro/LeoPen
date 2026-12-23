@@ -9,7 +9,8 @@ async function lineWithHandles(page: Page) {
   await drawWavyLine(page);
   await expect(page.getByText('Forma:')).toContainText('Retta');
   await expect.poll(() => shownAnnotationCount(page)).toBe(1);
-  // la retta riconosciuta è selezionata: contorno tratteggiato e maniglie
+  // le maniglie compaiono solo su richiesta: contorno tratteggiato e maniglie
+  await page.getByRole('button', {name: 'Modifica', exact: true}).click();
   await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(1);
 }
 
@@ -87,6 +88,7 @@ test('«Fatto» e Esc tolgono la selezione della forma riconosciuta senza modifi
   await expect(page.locator(`${page0} line:not([stroke-dasharray])`)).toHaveCount(1);
 
   await drawWavyLine(page, 0);
+  await page.getByRole('button', {name: 'Modifica', exact: true}).click();
   await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(page.getByText('Forma:')).toHaveCount(0);
@@ -120,4 +122,24 @@ test('il pulsante Deseleziona nella barra toglie la selezione fatta col lazo', a
   await page.getByRole('button', {name: 'Deseleziona'}).click();
   await expect(page.getByRole('button', {name: 'Deseleziona'})).toHaveCount(0);
   await expect.poll(() => shownAnnotationCount(page)).toBe(1);
+});
+
+test('dopo una forma si continua subito a scrivere: niente selezione, niente «Fatto», l\'avviso sparisce da solo', async ({page}) => {
+  await openApp(page);
+  await loadPdf(page, await makePdf(1));
+  await drawWavyLine(page);
+  await expect(page.getByText('Forma:')).toContainText('Retta');
+  await expect(page.locator(`${page0} line[stroke-dasharray="6 4"]`)).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Fatto'})).toHaveCount(0);
+  // il primo tocco subito dopo scrive già (prima serviva solo a deselezionare)
+  const box = await page.locator(page0).boundingBox();
+  if (!box) throw new Error('Pagina non visibile');
+  await page.mouse.click(box.x + box.width * 0.5, box.y + 120);
+  await expect.poll(() => shownAnnotationCount(page)).toBe(2);
+  await expect(page.getByText('Forma:')).toHaveCount(0);
+
+  await drawWavyLine(page);
+  await expect(page.getByText('Forma:')).toBeVisible();
+  await expect(page.getByText('Forma:')).toHaveCount(0, {timeout: 7000});
+  await expect.poll(() => shownAnnotationCount(page)).toBe(3);
 });

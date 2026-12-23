@@ -24,3 +24,9 @@ export const DEFAULT_PEN_WIDTH = 1.2;
 export const HIGHLIGHTER_WIDTHS = [14, 22, 32];
 
 export const EMPTY_ANNOTATIONS: AnnotationItem[] = [];
+
+/** Raggi della gomma, in unità di pagina: i più piccoli servono per un accento, un indice o un puntino. */
+export const ERASER_RADII = [2, 4, 8, 14, 24];
+export const DEFAULT_ERASER_RADIUS = 4;
+/** Raggio della gomma in modalità Scarabocchio: è lo stesso del cerchietto mostrato sulla pagina. */
+export const SCRIBBLE_ERASER_RADIUS = 9;

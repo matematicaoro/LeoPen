@@ -502,6 +502,131 @@ export function detectScribbleGesture(rawPoints: Point[]): boolean {
   return false;
 }
 
+/** Lunghezza di ogni passata (andata o ritorno) lungo un asse; contano solo quelle di almeno `minSwing`. */
+function sweepLengths(values: number[], minSwing: number): number[] {
+  const out: number[] = [];
+  let lo = values[0];
+  let hi = values[0];
+  let start = values[0];
+  let dir = 0;
+  for (const v of values) {
+    if (dir === 0) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+      if (hi - lo >= minSwing) {
+        dir = v === hi ? 1 : -1;
+        start = dir > 0 ? lo : hi;
+      }
+    } else if (dir > 0) {
+      if (v > hi) hi = v;
+      else if (hi - v >= minSwing) {
+        out.push(hi - start);
+        start = hi;
+        lo = v;
+        dir = -1;
+      }
+    } else {
+      if (v < lo) lo = v;
+      else if (v - lo >= minSwing) {
+        out.push(start - lo);
+        start = lo;
+        hi = v;
+        dir = 1;
+      }
+    }
+  }
+  if (dir !== 0) out.push(dir > 0 ? hi - start : start - lo);
+  return out;
+}
+
+const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+/** Proiezioni e passate di un tratto lungo ognuna delle otto direzioni di prova. */
+function scribbleDirections(points: Point[]) {
+  const sampled = resamplePoints(points, 3);
+  return Array.from({ length: 8 }, (_, k) => {
+    const c = Math.cos((k * Math.PI) / 8);
+    const s = Math.sin((k * Math.PI) / 8);
+    const box = getBoundingBox(sampled.map((p) => ({ x: p.x * c + p.y * s, y: -p.x * s + p.y * c })));
+    const sweeps = sweepLengths(sampled.map((p) => p.x * c + p.y * s), Math.max(7, box.width * 0.2));
+    return { c, s, box, count: sweeps.length, length: sweeps.length ? median(sweeps) : 0 };
+  });
+}
+
+/** Quota in cui il tratto gira sempre dalla stessa parte: vicino a 1 per i cerchi ripassati, a 0 per lo zig-zag. */
+function windingRatio(points: Point[]): number {
+  const p = resamplePoints(points, 4);
+  let net = 0;
+  let total = 0;
+  for (let i = 2; i < p.length; i++) {
+    const a = Math.atan2(p[i - 1].y - p[i - 2].y, p[i - 1].x - p[i - 2].x);
+    const b = Math.atan2(p[i].y - p[i - 1].y, p[i].x - p[i - 1].x);
+    const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+    net += d;
+    total += Math.abs(d);
+  }
+  return total > 0 ? Math.abs(net) / total : 0;
+}
+
+/**
+ * Scarabocchio meno regolare, riconosciuto solo se sotto c'è davvero qualcosa da cancellare (l'evidenziatore non
+ * conta: ci si scrive sopra). Due casi: poche passate raccolte sopra un tratto, oppure uno zig-zag che avanza e
+ * ricopre gran parte di ciò che è scritto. Il bordo di una figura tratteggiata all'interno non basta: si guarda
+ * solo la parte centrale dello scarabocchio.
+ */
+export function detectScribbleOverInk(rawPoints: Point[], annotations: AnnotationItem[]): boolean {
+  if (rawPoints.length < 8) return false;
+  const box = getBoundingBox(rawPoints);
+  if (pathLength(rawPoints) < Math.hypot(box.width, box.height) * 2.5) return false;
+
+  const ink = annotations.flatMap((ann) => {
+    if (ann.kind === 'latex' || ann.kind === 'image' || isHighlighterAnnotation(ann)) return [];
+    const pts =
+      ann.kind === 'stroke'
+        ? resamplePoints(ann.points, 2)
+        : ann.kind === 'line'
+          ? resamplePoints([{ x: ann.x1, y: ann.y1 }, { x: ann.x2, y: ann.y2 }], 2)
+          : samplePerimeter(ann);
+    const near = pts.some((p) => p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY);
+    return near ? [{ pts, stroke: ann.kind === 'stroke' }] : [];
+  });
+  if (ink.length === 0) return false;
+  const winding = windingRatio(rawPoints);
+
+  return scribbleDirections(rawPoints).some(({ c, s, box: b, count, length }) => {
+    if (count < 4 || length < 10) return false;
+    const compact = b.height <= length * 0.6 && b.width <= length * 2.5 && (count >= 6 || winding < 0.5);
+    const drift = b.height / count;
+    const covering = (count >= 5 && drift <= length * 0.2) || (count >= 6 && drift <= length * 0.45);
+    if (!compact && !covering) return false;
+
+    const midX = (b.minX + b.maxX) / 2;
+    const midY = (b.minY + b.maxY) / 2;
+    const inside = (p: Point, share: number) =>
+      Math.abs(p.x * c + p.y * s - midX) <= (b.width / 2) * share &&
+      Math.abs(-p.x * s + p.y * c - midY) <= Math.max(6, (b.height / 2) * share);
+
+    return ink.some(({ pts, stroke }) => {
+      if (compact) {
+        const hits = pts.filter((p) => inside(p, 0.65)).length;
+        if (hits >= 4 || hits === pts.length) return true;
+      }
+      return covering && stroke && pts.length >= 4 && pts.filter((p) => inside(p, 0.8)).length >= pts.length * 0.55;
+    });
+  });
+}
+
+/** Quanto cancella attorno a sé uno scarabocchio: poco se è piccolo, così non porta via i segni vicini. */
+export function scribbleEraseRadius(points: Point[]): number {
+  const length = Math.max(0, ...scribbleDirections(points).filter((d) => d.count >= 4).map((d) => d.length));
+  return Math.min(14, Math.max(5, length * 0.28));
+}
+
+/** Toglie i pezzetti di tratto rimasti dopo uno scarabocchio, troppo corti per essere voluti. */
+export function dropCrumbs(pieces: AnnotationItem[]): AnnotationItem[] {
+  return pieces.filter((a) => a.kind !== 'stroke' || pathLength(a.points) >= 8);
+}
+
 export function doesAnnotationIntersectPolyline(
   ann: AnnotationItem,
   poly: Point[],
@@ -643,7 +768,8 @@ export function erasePartialStroke(
     return { modified: false, pieces: [stroke] };
   }
 
-  const dense = resamplePoints(stroke.points, 3);
+  // Con una gomma fine servono punti più fitti, altrimenti il taglio risulta più largo della gomma.
+  const dense = resamplePoints(stroke.points, eraserRadius < 6 ? 1.5 : 3);
   const isPointErased = (pt: Point) => {
     if (eraserPoints.length === 1) {
       return dist(pt, eraserPoints[0]) <= effectiveRadius;
@@ -686,6 +812,45 @@ export function erasePartialStroke(
   }));
 
   return { modified: true, pieces };
+}
+
+/** Punti lungo il contorno di un cerchio, un'ellisse o un rettangolo. */
+function samplePerimeter(ann: CircleShapeAnnotation | EllipseShapeAnnotation | RectShapeAnnotation): Point[] {
+  const perimeterPts: Point[] = [];
+  if (ann.kind === 'circle') {
+    const steps = Math.max(36, Math.ceil((2 * Math.PI * ann.r) / 4));
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      perimeterPts.push({ x: ann.cx + ann.r * Math.cos(a), y: ann.cy + ann.r * Math.sin(a) });
+    }
+  } else if (ann.kind === 'rect') {
+    const corners = getRectCorners(ann);
+    for (let s = 0; s < 4; s++) {
+      const a = corners[s];
+      const b = corners[(s + 1) % 4];
+      const segLen = dist(a, b);
+      const steps = Math.max(6, Math.ceil(segLen / 4));
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        perimeterPts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+  } else {
+    const approxPerim = Math.PI * (ann.rx + ann.ry);
+    const steps = Math.max(40, Math.ceil(approxPerim / 4));
+    const cosR = Math.cos(ann.rotation);
+    const sinR = Math.sin(ann.rotation);
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const lx = ann.rx * Math.cos(a);
+      const ly = ann.ry * Math.sin(a);
+      perimeterPts.push({
+        x: ann.cx + lx * cosR - ly * sinR,
+        y: ann.cy + lx * sinR + ly * cosR,
+      });
+    }
+  }
+  return perimeterPts;
 }
 
 export function erasePartialAnnotation(
@@ -759,41 +924,8 @@ export function erasePartialAnnotation(
     return { modified: true, replacements };
   }
 
-  // Circle, Ellipse, or Rect: sample perimeter and preserve untouched arc/edge segments if partially scribbled
-  const perimeterPts: Point[] = [];
-  if (ann.kind === 'circle') {
-    const steps = Math.max(36, Math.ceil((2 * Math.PI * ann.r) / 4));
-    for (let i = 0; i < steps; i++) {
-      const a = (i / steps) * Math.PI * 2;
-      perimeterPts.push({ x: ann.cx + ann.r * Math.cos(a), y: ann.cy + ann.r * Math.sin(a) });
-    }
-  } else if (ann.kind === 'rect') {
-    const corners = getRectCorners(ann);
-    for (let s = 0; s < 4; s++) {
-      const a = corners[s];
-      const b = corners[(s + 1) % 4];
-      const segLen = dist(a, b);
-      const steps = Math.max(6, Math.ceil(segLen / 4));
-      for (let i = 0; i < steps; i++) {
-        const t = i / steps;
-        perimeterPts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      }
-    }
-  } else {
-    const approxPerim = Math.PI * (ann.rx + ann.ry);
-    const steps = Math.max(40, Math.ceil(approxPerim / 4));
-    const cosR = Math.cos(ann.rotation);
-    const sinR = Math.sin(ann.rotation);
-    for (let i = 0; i < steps; i++) {
-      const a = (i / steps) * Math.PI * 2;
-      const lx = ann.rx * Math.cos(a);
-      const ly = ann.ry * Math.sin(a);
-      perimeterPts.push({
-        x: ann.cx + lx * cosR - ly * sinR,
-        y: ann.cy + lx * sinR + ly * cosR,
-      });
-    }
-  }
+  // Circle, Ellipse, or Rect: preserve untouched arc/edge segments if partially scribbled
+  const perimeterPts = samplePerimeter(ann);
 
   const keptFlags = perimeterPts.map((pt) => !isPointErased(pt));
   const erasedCount = keptFlags.filter((k) => !k).length;

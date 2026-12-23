@@ -98,3 +98,15 @@ Limiti: archivio ancora a record completi, undo/redo e immagini invariati, backu
 - **Incolla migliorato** (`utils/pasteView.ts`): la destinazione è la pagina di cui si vede di più (non più quella al 30% dell'altezza); gli elementi compaiono nella parte visibile di quella pagina, nella stessa posizione dell'originale se si vede, altrimenti spostati il minimo necessario (centrati se la zona è più piccola); sulla pagina di origine restano in diagonale; l'incolla passa in modo Scrivi e lascia la copia selezionata.
 - Test: 130 unitari (nuovi: posizionamento nella zona visibile, pagina più visibile, limite dello spostamento) ed e2e nuovi: trascinamento oltre il bordo e incolla su altra pagina. Entrambi provati togliendo di proposito la correzione: falliscono.
 - Gli e2e usano la versione compilata: dopo ogni modifica si lancia prima `npm run build`.
+
+# Leo Pen 1.7.2 — polso, scarabocchio e gomma fine
+- **Polso** (`usePageInteraction.ts`, `utils/penProximity.ts`, `utils/stylusPreference.ts`). Prima, se il polso toccava prima della penna, iniziava lui il tratto e la penna veniva ignorata; e un tocco annullato dal sistema (perché riconosciuto come palmo) veniva salvato lo stesso. Ora: appena si vede la penna, anche in hover e anche su un'altra pagina, il tocco in corso si annulla; un tocco annullato dal sistema o che si allarga oltre 22 px non lascia segni; «Solo Stilo» resta memorizzato sul dispositivo e vale già all'apertura; al primo uso della penna si tolgono i segni lasciati dai tocchi nell'ultimo secondo e mezzo; un tocco escluso non muove più le maniglie né il cerchietto della gomma.
+- **Scarabocchio** (`detectScribbleOverInk`): oltre alla regola di prima, bastano quattro passate raccolte sopra un tratto, oppure uno zig-zag che avanza e ricopre gran parte di ciò che è scritto; le passate possono essere irregolari. Vale solo se sotto c'è un tratto o una forma (l'evidenziatore non conta). La larghezza cancellata segue la grandezza dello scarabocchio (raggio da 5 a 14, prima sempre 14) e i pezzetti residui sotto 8 unità spariscono.
+- **Gomma:** raggi 2 · 4 · 8 · 14 · 24 (prima 8 · 14 · 24), di partenza 4 (prima 14). In modalità Scarabocchio il raggio è 9 come il cerchietto mostrato (prima cancellava 14).
+- Test: 139 unitari e 52 end-to-end. I sei end-to-end nuovi falliscono sulla 1.7.1.
+- Non verificato: penna e polso veri sul Lenovo.
+
+# Leo Pen 1.7.3 — forme senza interruzioni
+- **Problema:** dopo una retta o un cerchio la forma restava selezionata con le maniglie e bisognava premere «Fatto» ogni volta.
+- **Ora** (`useAnnotationEditing.ts`, `StageShapeToast.tsx`): la forma non viene selezionata e si continua subito a scrivere, anche con il primo tocco. L'avviso «Forma: …» sparisce da solo dopo 4 secondi o al tratto successivo; finché c'è, **Modifica** mostra le maniglie (e allora compare «Fatto») e **Mantieni tratto libero** riporta il tratto originale. Più tardi la forma si regola con il Lazo.
+- Test: 139 unitari e 53 end-to-end.

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { AnnotationItem, EraserMode, InteractionMode, LatexAnnotation, LessonDocument, PageTemplate, StrokeAnnotation, ToolType } from '../../types/lesson';
 import { PAGE_WIDTH } from '../../utils/pageBasics';
@@ -6,7 +6,8 @@ import { type ExportFileHandle } from '../../utils/exportHandleStore';
 import { useStorageHealth } from '../useStorageHealth';
 import { useAutoBackup } from '../useAutoBackup';
 import { usePWAInstall } from '../usePWAInstall';
-import { DEFAULT_PEN_WIDTH, PASTEL_HIGHLIGHTERS, PEN_COLORS } from '../../appConstants';
+import { loadStylusOnly, saveStylusOnly } from '../../utils/stylusPreference';
+import { DEFAULT_ERASER_RADIUS, DEFAULT_PEN_WIDTH, PASTEL_HIGHLIGHTERS, PEN_COLORS } from '../../appConstants';
 
 
 /** Stato di base: documento, strumenti, pannelli, riferimenti. */
@@ -29,14 +30,15 @@ export function useAppState() {
 
   // Eraser Settings
   const [eraserMode, setEraserMode] = useState<EraserMode>('partial');
-  const [eraserRadius, setEraserRadius] = useState(14);
+  const [eraserRadius, setEraserRadius] = useState(DEFAULT_ERASER_RADIUS);
 
   // Smart Assistance & Palm Rejection
   const [shapeRecognitionEnabled, setShapeRecognitionEnabled] = useState(true);
   const [shapePauseRequired, setShapePauseRequired] = useState(false);
   const [scribbleAutoEraseEnabled, setScribbleAutoEraseEnabled] = useState(true);
   const [palmRejectionEnabled, setPalmRejectionEnabled] = useState(true);
-  const [stylusOnlyMode, setStylusOnlyMode] = useState(false);
+  const [stylusOnlyMode, setStylusOnlyMode] = useState(loadStylusOnly);
+  useEffect(() => saveStylusOnly(stylusOnlyMode), [stylusOnlyMode]);
 
   // Undo / Redo Stacks
   const [undoStack, setUndoStack] = useState<AnnotationItem[][]>([]);

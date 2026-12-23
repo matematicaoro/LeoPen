@@ -1,14 +1,12 @@
 import { X, PenTool, Highlighter, Eraser, Lasso, Crosshair, Sigma, ImagePlus, Copy, Scissors, ClipboardPaste, Trash2, Undo2, Redo2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { HIGHLIGHTER_WIDTHS, PASTEL_HIGHLIGHTERS, PEN_COLORS, PEN_WIDTHS } from '../../../appConstants';
+import { ERASER_RADII, HIGHLIGHTER_WIDTHS, PASTEL_HIGHLIGHTERS, PEN_COLORS, PEN_WIDTHS } from '../../../appConstants';
 import type { ToolType } from '../../../types/lesson';
 import type { AppController } from '../../../hooks/useAppController';
 
-const ERASER_RADII = [8, 14, 24];
-
 /** Diametro del pallino che mostra lo spessore, in pixel: cresce con lo spessore ma resta leggibile. */
 export function sizeDot(value: number, kind: 'pen' | 'highlighter' | 'eraser'): number {
-  const raw = kind === 'pen' ? 4 + value * 1.6 : kind === 'highlighter' ? value * 0.55 : value * 0.8;
+  const raw = kind === 'pen' ? 4 + value * 1.6 : kind === 'highlighter' ? value * 0.55 : 3 + value * 0.75;
   return Math.round(Math.min(20, Math.max(5, raw)));
 }
 

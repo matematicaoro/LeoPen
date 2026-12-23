@@ -1,3 +1,4 @@
+import { SCRIBBLE_ERASER_RADIUS } from '../appConstants';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useKatex } from '../utils/katexLoader';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -516,8 +517,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(({
           style={{
             left: `${hoveredEraserPt.x * zoom}px`,
             top: `${hoveredEraserPt.y * zoom}px`,
-            width: `${(eraserMode === 'scribble' ? 18 : eraserRadius * 2) * zoom}px`,
-            height: `${(eraserMode === 'scribble' ? 18 : eraserRadius * 2) * zoom}px`,
+            width: `${(eraserMode === 'scribble' ? SCRIBBLE_ERASER_RADIUS : eraserRadius) * 2 * zoom}px`,
+            height: `${(eraserMode === 'scribble' ? SCRIBBLE_ERASER_RADIUS : eraserRadius) * 2 * zoom}px`,
           }}
         />
       )}

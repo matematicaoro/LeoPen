@@ -8,6 +8,13 @@ export const PEN_GRACE_MS = 700;
 let penDown = false;
 let penSeenAt = -Infinity;
 let installed = false;
+const arrivalListeners = new Set<() => void>();
+
+/** Avvisa a ogni evento della penna: chi ha un tocco in corso lo annulla, perché era il polso. */
+export function onPenSeen(listener: () => void): () => void {
+  arrivalListeners.add(listener);
+  return () => arrivalListeners.delete(listener);
+}
 
 export function notePenEvent(type: string, now: number = performance.now()): void {
   penSeenAt = now;
@@ -32,7 +39,9 @@ export function installPenProximity(target: Window = window): void {
     target.addEventListener(
       type,
       (e) => {
-        if ((e as PointerEvent).pointerType === 'pen') notePenEvent(type);
+        if ((e as PointerEvent).pointerType !== 'pen') return;
+        notePenEvent(type);
+        arrivalListeners.forEach((listener) => listener());
       },
       true
     );

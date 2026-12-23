@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import type { EraserMode, Point, ToolType } from '../../types/lesson';
+import { SCRIBBLE_ERASER_RADIUS } from '../../appConstants';
 import { pointsToPressureSvgPath } from '../../utils/geometry';
 
 interface LiveCanvasOptions {
@@ -202,7 +203,7 @@ export function useLiveCanvas({
       if (tool === 'eraser') {
         ctx.strokeStyle =
           eraserMode === 'scribble' ? 'rgba(220, 38, 38, 0.32)' : 'rgba(100, 116, 139, 0.45)';
-        ctx.lineWidth = eraserMode === 'scribble' ? 24 : eraserRadius * 2;
+        ctx.lineWidth = (eraserMode === 'scribble' ? SCRIBBLE_ERASER_RADIUS : eraserRadius) * 2;
       } else {
         ctx.strokeStyle = highlighterColor;
         ctx.globalAlpha = 0.42;

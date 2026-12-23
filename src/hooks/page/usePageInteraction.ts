@@ -3,6 +3,8 @@ import type { AnnotationItem, LatexAnnotation, Point, StrokeAnnotation } from '.
 import {
   clampDragDelta,
   detectScribbleGesture,
+  detectScribbleOverInk,
+  dropCrumbs,
   erasePartialAnnotation,
   getCombinedBounds,
   hitTestAnnotation,
@@ -12,11 +14,13 @@ import {
   recognizeGeometricShape,
   SHAPE_PAUSE_MS,
   scaleAnnotationInBox,
+  scribbleEraseRadius,
   translateAnnotation,
   uid,
 } from '../../utils/geometry';
 import type { DragHandleState, PdfPageCanvasProps } from '../../components/canvasTypes';
-import { installPenProximity, isPenNear } from '../../utils/penProximity';
+import { SCRIBBLE_ERASER_RADIUS } from '../../appConstants';
+import { installPenProximity, isPenNear, onPenSeen } from '../../utils/penProximity';
 
 type InteractionProps = Pick<
   PdfPageCanvasProps,
@@ -53,6 +57,12 @@ interface InteractionOptions extends InteractionProps {
   drawLivePreview: (pts: Point[]) => void;
 }
 
+/** Un contatto più largo di così è il palmo, non un dito. */
+const PALM_CONTACT_PX = 22;
+/** Segni lasciati da un tocco: se subito dopo arriva la penna per la prima volta, erano del polso e si tolgono. */
+const PALM_MARK_MS = 1500;
+let recentTouchMarks: { id: string; at: number }[] = [];
+
 /**
  * Gestione di penna, dito e mouse su una pagina: disegno, gomma, laser, lazo, trascinamento delle maniglie.
  * Il codice è lo stesso che prima stava dentro PdfPageCanvas; qui ha stato e riferimenti propri.
@@ -87,13 +97,16 @@ export function usePageInteraction({
   onEditLatex,
   onStylusDetected,
 }: InteractionOptions) {
+  const penSeenRef = useRef<() => void>(() => {});
   useEffect(() => {
     installPenProximity();
+    return onPenSeen(() => penSeenRef.current());
   }, []);
 
   const isLaserDownRef = useRef(false);
   const isLassoSelectingRef = useRef(false);
   const activePointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef('');
   const activePointersSetRef = useRef<Set<number>>(new Set());
   const rawPointsRef = useRef<Point[]>([]);
   const dragHandleRef = useRef<DragHandleState | null>(null);
@@ -130,16 +143,51 @@ export function usePageInteraction({
   const isPalmOrBlockedTouch = (e: React.PointerEvent): boolean => {
     if (!palmRejectionEnabled) return false;
     if (e.pointerType === 'pen') {
+      if (!stylusOnlyMode) {
+        const since = performance.now() - PALM_MARK_MS;
+        const marks = recentTouchMarks.filter((m) => m.at >= since).map((m) => m.id);
+        recentTouchMarks = [];
+        if (marks.length > 0) onBatchReplace(marks, []);
+      }
       onStylusDetected?.();
       return false;
     }
     if (e.pointerType === 'touch') {
       if (stylusOnlyMode) return true;
-      if (e.width > 22 || e.height > 22) return true;
+      if (e.width > PALM_CONTACT_PX || e.height > PALM_CONTACT_PX) return true;
       // polso appoggiato mentre si scrive con la penna: tocco ignorato anche se il contatto sembra piccolo
       if (isPenNear()) return true;
     }
     return false;
+  };
+
+  /** Butta via l'interazione in corso senza lasciare traccia sulla pagina. */
+  const abortInteraction = () => {
+    const drag = dragHandleRef.current;
+    if (drag && lastDragPreviewRef.current) {
+      const initial = drag.kind === 'move_group' || drag.kind === 'scale_group' ? drag.initialItems : [drag.initial];
+      if (lastDragPreviewRef.current.some((item, i) => item !== initial[i])) onUpdateAnnotations(initial, true);
+      if ('initialLasso' in drag) setActiveLassoPts(drag.initialLasso);
+    }
+    if (isLaserDownRef.current) laserTrailsRef.current.pop();
+    dragHandleRef.current = null;
+    lastDragPreviewRef.current = null;
+    isLaserDownRef.current = false;
+    isLassoSelectingRef.current = false;
+    isDrawingRef.current = false;
+    dismissTapRef.current = false;
+    activePointerIdRef.current = null;
+    rawPointsRef.current = [];
+    setLassoPreviewPts(null);
+    setHoveredEraserPt(null);
+    clearLiveCanvas();
+  };
+
+  // La penna ha la precedenza: se il polso ha toccato per primo, il suo tratto si annulla e la penna può scrivere.
+  penSeenRef.current = () => {
+    if (palmRejectionEnabled && activePointerIdRef.current !== null && activePointerTypeRef.current === 'touch') {
+      abortInteraction();
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -149,6 +197,7 @@ export function usePageInteraction({
     if (isPalmOrBlockedTouch(e)) return;
     if (activePointerIdRef.current !== null) return;
     activePointersSetRef.current.add(e.pointerId);
+    activePointerTypeRef.current = e.pointerType;
 
     const pt = toPageCoords(e.clientX, e.clientY);
 
@@ -207,6 +256,15 @@ export function usePageInteraction({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!canWrite) return;
+    if (e.pointerType === 'touch') {
+      // un tocco escluso non muove nemmeno il cerchietto della gomma
+      if (activePointerIdRef.current !== e.pointerId) return;
+      // il palmo spesso comincia come un contatto piccolo e si allarga appoggiandosi
+      if (palmRejectionEnabled && (e.width > PALM_CONTACT_PX || e.height > PALM_CONTACT_PX)) {
+        abortInteraction();
+        return;
+      }
+    }
     const pt = toPageCoords(e.clientX, e.clientY);
 
     if (tool === 'eraser') {
@@ -339,6 +397,12 @@ export function usePageInteraction({
   const finishInteraction = (e: React.PointerEvent<HTMLDivElement>) => {
     activePointersSetRef.current.delete(e.pointerId);
 
+    // Il sistema annulla un tocco quando capisce che era il palmo: non va salvato come tratto.
+    if (e.type === 'pointercancel' && e.pointerType === 'touch') {
+      if (activePointerIdRef.current === e.pointerId) abortInteraction();
+      return;
+    }
+
     if (isLaserDownRef.current && activePointerIdRef.current === e.pointerId) {
       isLaserDownRef.current = false;
       activePointerIdRef.current = null;
@@ -406,10 +470,17 @@ export function usePageInteraction({
     dismissTapRef.current = false;
     if (pts.length === 0) return;
     if (dismissOnly && pathLength(pts) < 6) return;
+    const commit = (ann: AnnotationItem, label?: string) => {
+      if (e.pointerType === 'touch') {
+        const now = performance.now();
+        recentTouchMarks = [...recentTouchMarks.filter((m) => now - m.at < PALM_MARK_MS), { id: ann.id, at: now }];
+      }
+      onCommitAnnotation(ann, label);
+    };
 
     // 1. Eraser tool (partial or scribble: both erase only the touched/scribbled portion)
     if (tool === 'eraser') {
-      const radius = eraserMode === 'scribble' ? 14 : eraserRadius;
+      const radius = eraserMode === 'scribble' ? SCRIBBLE_ERASER_RADIUS : eraserRadius;
       const removeIds: string[] = [];
       const addItems: AnnotationItem[] = [];
       for (const ann of annotations) {
@@ -430,14 +501,15 @@ export function usePageInteraction({
     }
 
     // 2. Pen with automatic scribble-to-erase detection (erases only the scribbled portion)
-    if (tool === 'pen' && scribbleAutoEraseEnabled && detectScribbleGesture(pts)) {
+    if (tool === 'pen' && scribbleAutoEraseEnabled && (detectScribbleGesture(pts) || detectScribbleOverInk(pts, annotations))) {
+      const radius = scribbleEraseRadius(pts);
       const removeIds: string[] = [];
       const addItems: AnnotationItem[] = [];
       for (const ann of annotations) {
-        const res = erasePartialAnnotation(ann, pts, 14);
+        const res = erasePartialAnnotation(ann, pts, radius);
         if (res.modified) {
           removeIds.push(ann.id);
-          addItems.push(...res.replacements);
+          addItems.push(...dropCrumbs(res.replacements));
         }
       }
       if (removeIds.length > 0) {
@@ -461,21 +533,21 @@ export function usePageInteraction({
           ...(marker ? { highlighter: true } : {}),
         };
         if (recognized.kind === 'line') {
-          onCommitAnnotation(
+          commit(
             { ...base, kind: 'line', x1: recognized.x1, y1: recognized.y1, x2: recognized.x2, y2: recognized.y2 },
             'Retta'
           );
           return;
         }
         if (recognized.kind === 'circle') {
-          onCommitAnnotation(
+          commit(
             { ...base, kind: 'circle', cx: recognized.cx, cy: recognized.cy, r: recognized.r },
             'Cerchio'
           );
           return;
         }
         if (recognized.kind === 'ellipse') {
-          onCommitAnnotation(
+          commit(
             {
               ...base,
               kind: 'ellipse',
@@ -490,7 +562,7 @@ export function usePageInteraction({
           return;
         }
         if (recognized.kind === 'rect') {
-          onCommitAnnotation(
+          commit(
             {
               ...base,
               kind: 'rect',
@@ -518,7 +590,7 @@ export function usePageInteraction({
       isHighlighter: tool === 'highlighter',
       createdAt: Date.now(),
     };
-    onCommitAnnotation(strokeAnn);
+    commit(strokeAnn);
   };
 
   const startHandleDrag = (
@@ -527,6 +599,8 @@ export function usePageInteraction({
   ) => {
     e.stopPropagation();
     if (!canWrite) return;
+    if (isPalmOrBlockedTouch(e) || activePointerIdRef.current !== null) return;
+    activePointerTypeRef.current = e.pointerType;
     dragHandleRef.current = handleState;
     lastDragPreviewRef.current =
       handleState.kind === 'move_group' || handleState.kind === 'scale_group'

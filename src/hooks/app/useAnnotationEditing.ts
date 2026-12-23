@@ -133,7 +133,7 @@ export function useAnnotationEditing(deps: AppStateApi) {
 
 
       if (autoRecognizedLabel && isShapeAnnotation(ann) && ann.originalPoints) {
-        setSelectedAnnotationIds([ann.id]);
+        // La forma non viene selezionata: si continua a scrivere. L'avviso offre «Modifica» per avere le maniglie.
         setLastRecognizedShape({
           id: ann.id,
           label: autoRecognizedLabel,
@@ -246,6 +246,10 @@ export function useAnnotationEditing(deps: AppStateApi) {
     setLastRecognizedShape(null);
   };
 
+  const handleEditRecognizedShape = () => {
+    if (lastRecognizedShape) setSelectedAnnotationIds([lastRecognizedShape.id]);
+  };
+
   const handleRevertRecognizedShape = () => {
     if (!lastRecognizedShape) return;
     // La forma può essere stata spostata o ridimensionata: il tratto libero segue la sua posizione attuale.
@@ -267,6 +271,7 @@ export function useAnnotationEditing(deps: AppStateApi) {
     clearSelection,
     handleBatchReplace,
     handleCommitAnnotation,
+    handleEditRecognizedShape,
     handleRedo,
     handleRevertRecognizedShape,
     handleUndo,
