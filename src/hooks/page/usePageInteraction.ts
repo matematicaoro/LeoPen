@@ -61,6 +61,8 @@ interface InteractionOptions extends InteractionProps {
 const PALM_CONTACT_PX = 22;
 /** Segni lasciati da un tocco: se subito dopo arriva la penna per la prima volta, erano del polso e si tolgono. */
 const PALM_MARK_MS = 1500;
+/** Dopo che la finestra perde il fuoco, quanto si aspetta un altro movimento prima di dare il contatto per perso. */
+const LOST_POINTER_MS = 400;
 let recentTouchMarks: { id: string; at: number }[] = [];
 
 /**
@@ -102,6 +104,33 @@ export function usePageInteraction({
     installPenProximity();
     return onPenSeen(() => penSeenRef.current());
   }, []);
+
+  // Se si apre la barra delle applicazioni il «sollevato» può non arrivare: senza questo il contatto resterebbe
+  // in corso per sempre. Se invece la penna sta ancora scrivendo, il tratto continua.
+  const settleRef = useRef<() => void>(() => {});
+  const lastActiveEventRef = useRef(0);
+  useEffect(() => {
+    let timer = 0;
+    const check = () => {
+      if (activePointerIdRef.current === null) return;
+      const idle = performance.now() - lastActiveEventRef.current;
+      if (idle >= LOST_POINTER_MS) settleRef.current();
+      else timer = window.setTimeout(check, LOST_POINTER_MS - idle + 10);
+    };
+    const onInterrupted = () => {
+      window.clearTimeout(timer);
+      lastActiveEventRef.current = performance.now();
+      check();
+    };
+    window.addEventListener('blur', onInterrupted);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('blur', onInterrupted);
+    };
+  }, []);
+  useEffect(() => {
+    if (!canWrite) settleRef.current();
+  }, [canWrite]);
 
   const isLaserDownRef = useRef(false);
   const isLassoSelectingRef = useRef(false);
@@ -195,6 +224,10 @@ export function usePageInteraction({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
 
     if (isPalmOrBlockedTouch(e)) return;
+    // Penna e mouse sono uno solo: se ricominciano, il contatto precedente era rimasto in sospeso.
+    if (activePointerIdRef.current !== null && activePointerTypeRef.current === e.pointerType && e.pointerType !== 'touch') {
+      settleInteraction();
+    }
     if (activePointerIdRef.current !== null) return;
     activePointersSetRef.current.add(e.pointerId);
     activePointerTypeRef.current = e.pointerType;
@@ -264,6 +297,10 @@ export function usePageInteraction({
         abortInteraction();
         return;
       }
+    }
+    if (activePointerIdRef.current === e.pointerId) {
+      if (e.buttons === 0) settleInteraction();
+      else lastActiveEventRef.current = performance.now();
     }
     const pt = toPageCoords(e.clientX, e.clientY);
 
@@ -394,7 +431,7 @@ export function usePageInteraction({
     }
   };
 
-  const finishInteraction = (e: React.PointerEvent<HTMLDivElement>) => {
+  const finishInteraction = (e: Pick<React.PointerEvent, 'type' | 'pointerId' | 'pointerType'>) => {
     activePointersSetRef.current.delete(e.pointerId);
 
     // Il sistema annulla un tocco quando capisce che era il palmo: non va salvato come tratto.
@@ -592,6 +629,16 @@ export function usePageInteraction({
     };
     commit(strokeAnn);
   };
+
+  /** Chiude un contatto di cui si è perso il «sollevato»: la penna conserva il tratto fatto, il dito no. */
+  const settleInteraction = () => {
+    const pointerId = activePointerIdRef.current;
+    if (pointerId === null) return;
+    if (activePointerTypeRef.current === 'touch') abortInteraction();
+    else finishInteraction({ type: 'pointerup', pointerId, pointerType: activePointerTypeRef.current as React.PointerEvent['pointerType'] });
+    if (containerRef.current?.hasPointerCapture(pointerId)) containerRef.current.releasePointerCapture(pointerId);
+  };
+  settleRef.current = settleInteraction;
 
   const startHandleDrag = (
     e: React.PointerEvent,

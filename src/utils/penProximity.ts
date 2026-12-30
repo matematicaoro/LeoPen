@@ -26,6 +26,11 @@ export function isPenNear(now: number = performance.now()): boolean {
   return penDown || now - penSeenAt < PEN_GRACE_MS;
 }
 
+/** La finestra ha perso il fuoco: il «sollevata» della penna può non arrivare mai. Se scrive ancora, conta il movimento. */
+export function notePenInterrupted(): void {
+  penDown = false;
+}
+
 export function resetPenProximity(): void {
   penDown = false;
   penSeenAt = -Infinity;
@@ -35,6 +40,7 @@ export function resetPenProximity(): void {
 export function installPenProximity(target: Window = window): void {
   if (installed) return;
   installed = true;
+  target.addEventListener('blur', notePenInterrupted);
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover']) {
     target.addEventListener(
       type,

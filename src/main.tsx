@@ -5,9 +5,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { EditorLockGate } from './components/EditorLockGate';
 import 'katex/dist/katex.min.css';
 import './index.css';
+import { installTapFallback } from './utils/tapFallback';
 import { installContextMenuBlock } from './utils/blockContextMenu';
 
 installContextMenuBlock();
+installTapFallback();
 
 const updateSW = registerSW({immediate: true, onRegisteredSW(_url, registration) {
   if (!registration) return;

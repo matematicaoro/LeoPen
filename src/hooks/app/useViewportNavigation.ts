@@ -33,6 +33,11 @@ export function useViewportNavigation(deps: AppStateApi) {
     const pan = panStateRef.current;
     const el = viewportRef.current;
     if (!pan || !pan.active || !el) return;
+    if (e.buttons === 0) {
+      // il «sollevato» si è perso (per esempio si è aperta la barra di Windows)
+      pan.active = false;
+      return;
+    }
     el.scrollLeft = pan.scrollLeft - (e.clientX - pan.startX);
     el.scrollTop = pan.scrollTop - (e.clientY - pan.startY);
   };

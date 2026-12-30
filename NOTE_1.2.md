@@ -110,3 +110,8 @@ Limiti: archivio ancora a record completi, undo/redo e immagini invariati, backu
 - **Problema:** dopo una retta o un cerchio la forma restava selezionata con le maniglie e bisognava premere «Fatto» ogni volta.
 - **Ora** (`useAnnotationEditing.ts`, `StageShapeToast.tsx`): la forma non viene selezionata e si continua subito a scrivere, anche con il primo tocco. L'avviso «Forma: …» sparisce da solo dopo 4 secondi o al tratto successivo; finché c'è, **Modifica** mostra le maniglie (e allora compare «Fatto») e **Mantieni tratto libero** riporta il tratto originale. Più tardi la forma si regola con il Lazo.
 - Test: 139 unitari e 53 end-to-end.
+
+# Leo Pen 1.7.4 — Scorri dopo aver toccato la barra di Windows
+- **Problema:** toccando col polso la barra delle applicazioni e poi chiudendola, Scorri non si selezionava più. Riprodotto con un contatto che resta «appeso»: il browser vede ogni tocco successivo come un secondo dito e non genera il clic.
+- **Ora:** i pulsanti rispondono al dito anche con un altro contatto sullo schermo (`utils/tapFallback.ts`); quando la finestra perde il fuoco e non arrivano più movimenti per 0,4 secondi il contatto in corso si chiude (la penna conserva il tratto, il dito no); se la penna sta ancora scrivendo il tratto continua; anche il trascinamento in modalità Scorri non resta più agganciato.
+- Test: 139 unitari e 58 end-to-end. Non verificato sulla barra di Windows vera.
